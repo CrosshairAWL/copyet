@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# pyet-run — Transparent batch container runner for Slurm / MPI / scripts.
+# Reads COPYET_ACTIVE_CONTAINER_* exported by `pyet load` (plus optional
+# COPYET_CONTAINER_FLAGS) and runs `exec <runtime> exec <flags...> <image> "$@"`.
+
+set -euo pipefail
+
+# --- Helpers ---
+
+die() {
+    local rc="$1"
+    shift
+    printf '| [ERR] pyet-run: %s\n' "$*" >&2
+    exit "$rc"
+}
+
+# Self-contained quote-aware Pure Bash tokenizer (mirrors lib/core/module_io.sh; zero eval).
+tokenize_flags() {
+    local input="$1"
+    local len="${#input}"
+    local i=0
+    local ch="" next_ch="" quote="" cur=""
+    local in_token=0
+
+    EXTRA_TOKENS=()
+
+    while [ "$i" -lt "$len" ]; do
+        ch="${input:i:1}"
+
+        if [ -n "$quote" ]; then
+            if [ "$ch" = "$quote" ]; then
+                quote=""
+            elif [ "$quote" = '"' ] && [ "$ch" = '\' ] && [ $((i + 1)) -lt "$len" ]; then
+                next_ch="${input:i+1:1}"
+                if [ "$next_ch" = '"' ] || [ "$next_ch" = '\' ]; then
+                    cur="${cur}${next_ch}"
+                    i=$((i + 1))
+                else
+                    cur="${cur}${ch}"
+                fi
+            else
+                cur="${cur}${ch}"
+            fi
+        else
+            case "$ch" in
+                "'"|'"')
+                    quote="$ch"
+                    in_token=1
+                    ;;
+                '\')
+                    if [ $((i + 1)) -lt "$len" ]; then
+                        i=$((i + 1))
+                        cur="${cur}${input:i:1}"
+                        in_token=1
+                    else
+                        cur="${cur}\\"
+                        in_token=1
+                    fi
+                    ;;
+                ' '|$'\t'|$'\n'|$'\r')
+                    if [ "$in_token" -eq 1 ]; then
+                        EXTRA_TOKENS+=("$cur")
+                        cur=""
+                        in_token=0
+                    fi
+                    ;;
+                *)
+                    cur="${cur}${ch}"
+                    in_token=1
+                    ;;
+            esac
+        fi
+
+        i=$((i + 1))
+    done
+
+    if [ -n "$quote" ]; then
+        return 1
+    fi
+
+    if [ "$in_token" -eq 1 ]; then
+        EXTRA_TOKENS+=("$cur")
+    fi
+
+    return 0
+}
+
+has_flag() {
+    local needle="$1"
+    local item=""
+    if [ "${#RESOLVED_FLAGS[@]}" -gt 0 ]; then
+        for item in "${RESOLVED_FLAGS[@]}"; do
+            if [ "$item" = "$needle" ]; then
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+# --- Main ---
+
+main() {
+    if [ -z "${COPYET_ACTIVE_CONTAINER_CMD:-}" ] || [ -z "${COPYET_ACTIVE_CONTAINER_IMAGE:-}" ]; then
+        die 1 "no active container module loaded (run 'pyet load <module>' first)"
+    fi
+
+    if [ "$#" -eq 0 ]; then
+        die 2 "Usage: pyet-run <command> [args...]"
+    fi
+
+    if [ ! -e "$COPYET_ACTIVE_CONTAINER_IMAGE" ]; then
+        die 1 "container image not found: ${COPYET_ACTIVE_CONTAINER_IMAGE}"
+    fi
+
+    RESOLVED_FLAGS=()
+
+    # Decode base flags serialized by apptainer.sh with ASCII Unit Separator (0x1F)
+    if [ -n "${COPYET_ACTIVE_CONTAINER_FLAGS:-}" ]; then
+        local base_parts=()
+        local p=""
+        IFS=$'\x1f' read -r -a base_parts <<< "$COPYET_ACTIVE_CONTAINER_FLAGS"
+        if [ "${#base_parts[@]}" -gt 0 ]; then
+            for p in "${base_parts[@]}"; do
+                [ -n "$p" ] && RESOLVED_FLAGS+=("$p")
+            done
+        fi
+    fi
+
+    # Append optional per-job COPYET_CONTAINER_FLAGS (quote-aware, never eval)
+    if [ -n "${COPYET_CONTAINER_FLAGS:-}" ]; then
+        EXTRA_TOKENS=()
+        if ! tokenize_flags "$COPYET_CONTAINER_FLAGS"; then
+            die 2 "unterminated quote in COPYET_CONTAINER_FLAGS"
+        fi
+        if [ "${#EXTRA_TOKENS[@]}" -gt 0 ]; then
+            local tok=""
+            for tok in "${EXTRA_TOKENS[@]}"; do
+                case "$tok" in
+                    --nv|--rocm)
+                        if ! has_flag "$tok"; then
+                            RESOLVED_FLAGS+=("$tok")
+                        fi
+                        ;;
+                    *)
+                        RESOLVED_FLAGS+=("$tok")
+                        ;;
+                esac
+            done
+        fi
+    fi
+
+    # Replace wrapper process directly for zero overhead and clean Slurm signal delivery
+    if [ "${#RESOLVED_FLAGS[@]}" -gt 0 ]; then
+        exec "$COPYET_ACTIVE_CONTAINER_CMD" exec "${RESOLVED_FLAGS[@]}" "$COPYET_ACTIVE_CONTAINER_IMAGE" "$@"
+    else
+        exec "$COPYET_ACTIVE_CONTAINER_CMD" exec "$COPYET_ACTIVE_CONTAINER_IMAGE" "$@"
+    fi
+}
+
+main "$@"
