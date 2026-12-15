@@ -1,0 +1,39 @@
+# copyet configuration file
+#
+# Load order (later entries override earlier ones):
+#   1. Built-in defaults
+#   2. Site config:  <prefix>/etc/copyet.conf
+#   3. Local config: ~/.config/copyet/copyet.conf
+#
+# Parsed strictly as data (never sourced or eval'd).
+# Only COPYET_* keys are accepted. $HOME and $COPYET_PREFIX are expanded safely.
+
+# --- General ---
+# Support contact shown in diagnostics and error hints
+# COPYET_ADMIN_CONTACT="hpc-support@example.org"
+
+# Color output: auto | 1 | 0
+# COPYET_COLOR="auto"
+
+# --- Login-Node Thread Limiter ---
+# Limit BLAS/OpenMP threads when running outside a scheduler job (e.g. Slurm)
+# COPYET_LIMITER_ENABLE=0
+# COPYET_LIMITER_CORES=4
+
+# Warn when creating environments or pulling images on login nodes
+# COPYET_WARN_LOGIN_BUILD=1
+
+# --- Module Directories ---
+# COPYET_USER_MODULES_DIR="$HOME/.local/share/copyet/modules"
+# COPYET_BYADMIN_MODULES_DIR="$HOME/.local/share/copyet/modules-byadmin"
+# COPYET_GLOBAL_MODULES_DIR="$COPYET_PREFIX/modules"
+# COPYET_DEFAULT_GLOBAL_CATEGORY="core"
+
+# --- Default Environment & Container Storage ---
+# COPYET_DEFAULT_ENV_DIR="$HOME/copyet-envs"
+# COPYET_DEFAULT_IMAGE_DIR="$HOME/copyet-images"
+
+# --- Apptainer / Singularity Guardrails ---
+# Override temp/cache paths to avoid filling RAM-backed tmpfs /tmp on stateless nodes
+# COPYET_APPTAINER_TMPDIR="$HOME/.cache/copyet/tmp"
+# COPYET_APPTAINER_CACHEDIR="$HOME/.cache/copyet/apptainer"

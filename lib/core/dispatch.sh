@@ -1,0 +1,180 @@
+# shellcheck shell=bash
+# Global option parser and subcommand router for copyet / pyet.
+# Sourced into caller shell: never use set -e/-u/pipefail or exit.
+
+__copyet_load_core_libs() {
+    local root="${COPYET_ROOT:-}"
+
+    if [ "${__COPYET_CORE_LOADED_ROOT:-}" = "$root" ] \
+        && declare -F __copyet_ui_init >/dev/null 2>&1 \
+        && declare -F __copyet_config_load >/dev/null 2>&1; then
+        return 0
+    fi
+
+    if [ ! -r "$root/lib/core/ui.sh" ] || [ ! -r "$root/lib/core/config.sh" ]; then
+        printf 'copyet: missing core libraries under %s/lib/core\n' "$root" >&2
+        return 1
+    fi
+
+    # shellcheck source=/dev/null
+    source "$root/lib/core/ui.sh" || return 1
+    # shellcheck source=/dev/null
+    source "$root/lib/core/config.sh" || return 1
+
+    __COPYET_CORE_LOADED_ROOT="$root"
+    return 0
+}
+
+__copyet_read_version() {
+    local ver_file="${COPYET_ROOT:-}/VERSION"
+    local ver=""
+
+    if [ -r "$ver_file" ]; then
+        IFS= read -r ver < "$ver_file" || true
+        ver="${ver%$'\r'}"
+    fi
+
+    if [ -z "$ver" ]; then
+        ver="unknown"
+    fi
+
+    printf '%s' "$ver"
+}
+
+__copyet_is_reserved_command() {
+    local name="$1"
+    case "$name" in
+        help|version|list|info|load|unload|exit|quit|active|act|use|unuse|doctor|ss|envcreate|envmanage)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+__copyet_run_cmd_file() {
+    local file_stem="$1"
+    local fn_name="$2"
+    shift 2
+
+    local cmd_path="${COPYET_ROOT:-}/lib/commands/${file_stem}.sh"
+    if [ ! -r "$cmd_path" ]; then
+        __copyet_ui_err "Command '${file_stem}' is not available in this build."
+        return 1
+    fi
+
+    # shellcheck source=/dev/null
+    source "$cmd_path" || return 1
+    if ! declare -F "$fn_name" >/dev/null 2>&1; then
+        __copyet_ui_err "Internal error: command handler '${fn_name}' not defined."
+        return 1
+    fi
+
+    "$fn_name" "$@"
+}
+
+__copyet_dispatch() {
+    local color_override=""
+    local cmd=""
+    local arg
+
+    __copyet_load_core_libs || return 1
+    __copyet_config_load
+
+    # Parse global flags before the subcommand
+    while [ "$#" -gt 0 ]; do
+        arg="$1"
+        case "$arg" in
+            -h|--help)
+                shift
+                cmd="help"
+                break
+                ;;
+            -v|--version)
+                shift
+                cmd="version"
+                break
+                ;;
+            --no-color)
+                color_override="0"
+                shift
+                ;;
+            --color)
+                color_override="1"
+                shift
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -*)
+                __copyet_ui_init "${color_override:-${__COPYET_CFG_COLOR:-auto}}"
+                __copyet_ui_err "Unknown option: $arg (run 'pyet --help' for usage)"
+                return 2
+                ;;
+            *)
+                cmd="$arg"
+                shift
+                break
+                ;;
+        esac
+    done
+
+    __copyet_ui_init "${color_override:-${__COPYET_CFG_COLOR:-auto}}"
+
+    if [ -z "$cmd" ]; then
+        if [ "$#" -gt 0 ]; then
+            cmd="$1"
+            shift
+        else
+            cmd="help"
+        fi
+    fi
+
+    case "$cmd" in
+        help)
+            __copyet_run_cmd_file "help" "__copyet_cmd_help" "$@"
+            ;;
+        version)
+            __copyet_run_cmd_file "version" "__copyet_cmd_version" "$@"
+            ;;
+        list)
+            __copyet_run_cmd_file "list" "__copyet_cmd_list" "$@"
+            ;;
+        info)
+            __copyet_run_cmd_file "info" "__copyet_cmd_info" "$@"
+            ;;
+        load)
+            __copyet_run_cmd_file "load" "__copyet_cmd_load" "$@"
+            ;;
+        unload|exit|quit)
+            __copyet_run_cmd_file "unload" "__copyet_cmd_unload" "$@"
+            ;;
+        active|act)
+            __copyet_run_cmd_file "active" "__copyet_cmd_active" "$@"
+            ;;
+        use)
+            __copyet_run_cmd_file "use" "__copyet_cmd_use" "use" "$@"
+            ;;
+        unuse)
+            __copyet_run_cmd_file "use" "__copyet_cmd_use" "unuse" "$@"
+            ;;
+        doctor)
+            __copyet_run_cmd_file "doctor" "__copyet_cmd_doctor" "$@"
+            ;;
+        ss)
+            __copyet_run_cmd_file "ss" "__copyet_cmd_ss" "$@"
+            ;;
+        envcreate)
+            __copyet_run_cmd_file "envcreate" "__copyet_cmd_envcreate" "$@"
+            ;;
+        envmanage)
+            __copyet_run_cmd_file "envmanage" "__copyet_cmd_envmanage" "$@"
+            ;;
+        *)
+            # Implicit load shorthand: `pyet <module>` -> `pyet load <module>`
+            __copyet_run_cmd_file "load" "__copyet_cmd_load" "$cmd" "$@"
+            ;;
+    esac
+}

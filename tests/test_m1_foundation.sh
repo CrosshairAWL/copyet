@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# M1 Foundation & Installer test suite.
+
+set -euo pipefail
+
+REPO_ROOT="${COPYET_TEST_REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
+TMP_ROOT="$(mktemp -d)"
+trap 'rm -rf -- "$TMP_ROOT"' EXIT
+
+TESTS_PASSED=0
+TESTS_FAILED=0
+
+pass() {
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf '  [ok] %s\n' "$1"
+}
+
+fail() {
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf '  [FAIL] %s\n' "$1" >&2
+}
+
+assert_eq() {
+    local actual="$1"
+    local expected="$2"
+    local msg="$3"
+    if [ "$actual" = "$expected" ]; then
+        pass "$msg"
+    else
+        fail "$msg (expected: '$expected', actual: '$actual')"
+    fi
+}
+
+assert_contains() {
+    local haystack="$1"
+    local needle="$2"
+    local msg="$3"
+    case "$haystack" in
+        *"$needle"*)
+            pass "$msg"
+            ;;
+        *)
+            fail "$msg (missing '$needle')"
+            ;;
+    esac
+}
+
+assert_not_contains() {
+    local haystack="$1"
+    local needle="$2"
+    local msg="$3"
+    case "$haystack" in
+        *"$needle"*)
+            fail "$msg (unexpected '$needle')"
+            ;;
+        *)
+            pass "$msg"
+            ;;
+    esac
+}
+
+# --- 1. Static syntax & shellcheck checks ---
+
+test_syntax_all_scripts() {
+    local f failed=0
+    while IFS= read -r f; do
+        if ! bash -n "$f"; then
+            failed=1
+        fi
+    done < <(find "$REPO_ROOT/bin" "$REPO_ROOT/init" "$REPO_ROOT/lib" "$REPO_ROOT/tests" -type f 2>/dev/null | sort)
+
+    if [ "$failed" -eq 0 ]; then
+        pass "bash -n passes on all scripts"
+    else
+        fail "bash -n reported syntax errors"
+    fi
+}
+
+# --- 2. init/profile.sh silent startup, Bash guard, hygiene, and export -f ---
+
+test_profile_init_and_export() {
+    local out
+    out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'" 2>&1)"
+    assert_eq "$out" "" "init/profile.sh emits zero stdout and stderr"
+
+    # Verify non-Bash POSIX sh guard if /bin/sh is not bash (or dash/sh)
+    if command -v sh >/dev/null 2>&1; then
+        local sh_out
+        sh_out="$(sh -c "unset BASH_VERSION; . '$REPO_ROOT/init/profile.sh'" 2>&1)"
+        assert_eq "$sh_out" "" "init/profile.sh guards non-Bash shells silently"
+    fi
+
+    # Verify exported functions, PATH idempotence, and helper cleanup
+    local check_out
+    check_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        source '$REPO_ROOT/init/profile.sh'
+        echo \"MODE=\$COPYET_INSTALL_MODE\"
+        echo \"ROOT=\$COPYET_ROOT\"
+        declare -F copyet >/dev/null && echo 'FN_COPYET=yes'
+        declare -F pyet >/dev/null && echo 'FN_PYET=yes'
+        declare -F __copyet_profile_init >/dev/null && echo 'LEAK_INIT=yes' || echo 'LEAK_INIT=no'
+        # Count occurrences of repo bin in PATH
+        IFS=':' read -ra parts <<< \"\$PATH\"
+        cnt=0
+        for p in \"\${parts[@]}\"; do
+            [ \"\$p\" = '$REPO_ROOT/bin' ] && cnt=\$((cnt + 1))
+        done
+        echo \"BIN_COUNT=\$cnt\"
+        # Child non-login shell inherits exported copyet/pyet without re-sourcing profile.sh
+        bash --noprofile --norc -c 'pyet --version'
+    ")"
+    assert_contains "$check_out" "MODE=dev" "repo profile detects dev mode"
+    assert_contains "$check_out" "ROOT=$REPO_ROOT" "repo profile sets COPYET_ROOT"
+    assert_contains "$check_out" "FN_COPYET=yes" "copyet function defined"
+    assert_contains "$check_out" "FN_PYET=yes" "pyet function defined"
+    assert_contains "$check_out" "LEAK_INIT=no" "__copyet_profile_init cleaned up"
+    assert_contains "$check_out" "BIN_COUNT=1" "PATH prepend is idempotent across re-source"
+    assert_contains "$check_out" "copyet v0.1.0-dev" "exported pyet works in non-login child shell"
+}
+
+# --- 3. Dispatch, help, version, and unknown flags ---
+
+test_cli_dispatch() {
+    local ver_out help_out err_out rc
+    ver_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet -v")"
+    assert_contains "$ver_out" "copyet v0.1.0-dev" "pyet -v prints VERSION"
+    assert_contains "$ver_out" "Install mode" "pyet -v shows install mode"
+    assert_contains "$ver_out" "$REPO_ROOT" "pyet -v shows active root"
+
+    help_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; copyet --help")"
+    assert_contains "$help_out" "Usage:" "copyet --help prints Usage"
+    assert_contains "$help_out" "pyet-run" "copyet --help documents pyet-run"
+
+    set +e
+    err_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet --bogus-flag" 2>&1)"
+    rc=$?
+    set -e
+    assert_eq "$rc" "2" "unknown global flag returns exit code 2"
+    assert_contains "$err_out" "Unknown option: --bogus-flag" "unknown global flag reports clean error"
+
+    set +e
+    err_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet list" 2>&1)"
+    rc=$?
+    set -e
+    assert_eq "$rc" "1" "unimplemented M2 command returns exit code 1 cleanly"
+    assert_contains "$err_out" "not available in this build" "unimplemented command prints clean message"
+
+    # Caller with set -u active must not crash on init or CLI commands
+    local nounset_out
+    nounset_out="$(bash --noprofile --norc -c "set -u; source '$REPO_ROOT/init/profile.sh'; pyet --no-color -v; pyet --help >/dev/null; echo SURVIVED")"
+    assert_contains "$nounset_out" "SURVIVED" "init and CLI survive caller set -u"
+}
+
+# --- 4. Safe config precedence & injection resistance ---
+
+test_config_precedence_and_safety() {
+    local cfg_dir="$TMP_ROOT/cfg_test"
+    local fake_home="$cfg_dir/home"
+    local site_conf="$cfg_dir/site.conf"
+    local user_conf="$cfg_dir/user.conf"
+    local pwn_marker="$cfg_dir/pwned"
+    mkdir -p "$fake_home"
+
+    cat > "$site_conf" <<EOF
+# Site config
+COPYET_ADMIN_CONTACT="site-admin@example.org"
+COPYET_LIMITER_ENABLE=1
+COPYET_LIMITER_CORES=6
+COPYET_DEFAULT_ENV_DIR="\$HOME/site-envs"
+COPYET_GLOBAL_MODULES_DIR="\$COPYET_PREFIX/modules"
+# Malicious injection attempts must never execute
+COPYET_APPTAINER_TMPDIR="\$(touch $pwn_marker)/tmp"
+UNSAFE_NON_COPYET_VAR="nope"
+EOF
+
+    cat > "$user_conf" <<EOF
+COPYET_LIMITER_CORES=2 # inline comment
+COPYET_ADMIN_CONTACT='literal-\$HOME'
+EOF
+
+    local cfg_out
+    cfg_out="$(HOME="$fake_home" \
+        COPYET_SITE_CONF="$site_conf" \
+        COPYET_USER_CONF="$user_conf" \
+        COPYET_COLOR="0" \
+        bash --noprofile --norc -c "
+            source '$REPO_ROOT/init/profile.sh'
+            source '$REPO_ROOT/lib/core/config.sh'
+            __copyet_config_load
+            echo \"CONTACT=\$__COPYET_CFG_ADMIN_CONTACT\"
+            echo \"LIM_EN=\$__COPYET_CFG_LIMITER_ENABLE\"
+            echo \"LIM_CORES=\$__COPYET_CFG_LIMITER_CORES\"
+            echo \"ENV_DIR=\$__COPYET_CFG_DEFAULT_ENV_DIR\"
+            echo \"GLOBAL_MODS=\$__COPYET_CFG_GLOBAL_MODULES_DIR\"
+            echo \"COLOR=\$__COPYET_CFG_COLOR\"
+            echo \"TMPDIR=\$__COPYET_CFG_APPTAINER_TMPDIR\"
+        ")"
+
+    if [ ! -e "$pwn_marker" ]; then
+        pass "config parser does not execute command substitution"
+    else
+        fail "SECURITY FAILURE: config parser executed command substitution!"
+    fi
+
+    assert_contains "$cfg_out" "CONTACT=literal-\$HOME" "single-quoted user config overrides site and stays literal"
+    assert_contains "$cfg_out" "LIM_EN=1" "site config overrides built-in default"
+    assert_contains "$cfg_out" "LIM_CORES=2" "user config overrides site config and strips inline comment"
+    assert_contains "$cfg_out" "ENV_DIR=$fake_home/site-envs" "double-quoted \$HOME expands safely"
+    assert_contains "$cfg_out" "GLOBAL_MODS=$REPO_ROOT/modules" "\$COPYET_PREFIX expands safely"
+    assert_contains "$cfg_out" "COLOR=0" "explicit environment override wins over defaults/files"
+}
+
+# --- 5. copyet-install --local full lifecycle ---
+
+test_installer_local() {
+    local loc_home="$TMP_ROOT/local_home"
+    local loc_prefix="$loc_home/.local/share/copyet"
+    local loc_rc="$loc_home/.bashrc"
+    mkdir -p "$loc_home"
+    printf '# pre-existing bashrc line\nexport FOO=bar\n' > "$loc_rc"
+
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0-dev" "local install sets current symlink"
+    [ -d "$loc_prefix/modules" ] && pass "local install creates modules dir" || fail "missing local modules dir"
+    [ -d "$loc_prefix/modules-byadmin" ] && pass "local install creates modules-byadmin dir" || fail "missing modules-byadmin dir"
+
+    # Idempotent re-install must not duplicate fenced block
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
+    local fence_count
+    fence_count="$(grep -c '# >>> copyet init >>>' "$loc_rc")"
+    assert_eq "$fence_count" "1" "local re-install keeps single fenced block in bashrc"
+
+    # Source bashrc and verify installed pyet reports local mode
+    local loc_ver
+    loc_ver="$(HOME="$loc_home" bash --noprofile --norc -c "source '$loc_rc'; pyet --version")"
+    assert_contains "$loc_ver" "Install mode  : local" "local install reports Install mode: local"
+    assert_contains "$loc_ver" "copyet v0.1.0-dev" "local install reports VERSION"
+
+    # Simulate a second release for stage / activate / rollback tests
+    cp -R "$loc_prefix/app/releases/v0.1.0-dev" "$loc_prefix/app/releases/v0.1.0"
+    printf '0.1.0\n' > "$loc_prefix/app/releases/v0.1.0/VERSION"
+
+    # Stage current repo VERSION should NOT flip current when current points to v0.1.0
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" activate --local 0.1.0 >/dev/null
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0" "local activate switches current to v0.1.0"
+
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" stage --local >/dev/null
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0" "local stage does not alter current symlink"
+
+    # Canary source of staged release
+    local canary_ver
+    canary_ver="$(HOME="$loc_home" bash --noprofile --norc -c "source '$loc_prefix/app/releases/v0.1.0-dev/init/profile.sh'; pyet -v")"
+    assert_contains "$canary_ver" "copyet v0.1.0-dev" "staged local release runs cleanly for canary QA"
+
+    # Rollback to v0.1.0-dev
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" rollback --local v0.1.0-dev >/dev/null
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0-dev" "local rollback flips current symlink"
+
+    # Create user data to confirm non-purge uninstall preserves it
+    printf 'user module\n' > "$loc_prefix/modules/sample.copyet"
+    mkdir -p "$loc_home/.config/copyet"
+    printf 'COPYET_COLOR=0\n' > "$loc_home/.config/copyet/copyet.conf"
+
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" uninstall --local --bashrc "$loc_rc" >/dev/null
+    [ ! -e "$loc_prefix/app" ] && pass "local uninstall removes app/" || fail "local uninstall left app/"
+    [ -f "$loc_prefix/modules/sample.copyet" ] && pass "local uninstall preserves modules/" || fail "local uninstall wiped modules/"
+    [ -f "$loc_home/.config/copyet/copyet.conf" ] && pass "local uninstall preserves copyet.conf" || fail "local uninstall wiped copyet.conf"
+    assert_not_contains "$(cat "$loc_rc")" "# >>> copyet init >>>" "local uninstall removes fenced bashrc block"
+    assert_contains "$(cat "$loc_rc")" "export FOO=bar" "local uninstall preserves existing bashrc content"
+
+    # Purge removes modules and config
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" uninstall --local --bashrc "$loc_rc" --purge >/dev/null
+    [ ! -e "$loc_prefix/modules" ] && pass "local uninstall --purge removes modules/" || fail "purge left modules/"
+    [ ! -e "$loc_home/.config/copyet/copyet.conf" ] && pass "local uninstall --purge removes copyet.conf" || fail "purge left copyet.conf"
+}
+
+# --- 6. copyet-install --global & local-over-global coexistence ---
+
+test_installer_global_and_override() {
+    local glob_prefix="$TMP_ROOT/global_prefix"
+    local glob_profile="$TMP_ROOT/etc_profile_d/copyet.sh"
+    local loc_home="$TMP_ROOT/coexist_home"
+    local loc_rc="$loc_home/.bashrc"
+    mkdir -p "$loc_home"
+
+    "$REPO_ROOT/bin/copyet-install" install --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
+    assert_eq "$(readlink "$glob_prefix/current")" "releases/v0.1.0-dev" "global install sets current symlink"
+    [ -f "$glob_prefix/etc/copyet.conf" ] && pass "global install initializes etc/copyet.conf" || fail "missing global copyet.conf"
+    [ -d "$glob_prefix/modules/core" ] && pass "global install creates modules/core" || fail "missing modules/core"
+    [ -f "$glob_profile" ] && pass "global install writes profile.d shim" || fail "missing profile.d shim"
+
+    # Site config must NOT be overwritten on update
+    printf 'COPYET_ADMIN_CONTACT="custom@cluster.local"\n' > "$glob_prefix/etc/copyet.conf"
+    "$REPO_ROOT/bin/copyet-install" update --global --prefix "$glob_prefix" >/dev/null
+    assert_contains "$(cat "$glob_prefix/etc/copyet.conf")" "custom@cluster.local" "global update preserves site copyet.conf"
+
+    # Invalid version activation fails cleanly
+    set +e
+    "$REPO_ROOT/bin/copyet-install" activate --global --prefix "$glob_prefix" 9.9.9 >/dev/null 2>&1
+    local bad_rc=$?
+    set -e
+    assert_eq "$bad_rc" "1" "activate rejects non-existent release"
+
+    # Coexistence: global sourced first, then local overrides while retaining global visibility
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
+    local coexist_out
+    coexist_out="$(HOME="$loc_home" bash --noprofile --norc -c "
+        source '$glob_profile'
+        source '$loc_rc'
+        pyet --version
+        source \"\$COPYET_ROOT/lib/core/config.sh\"
+        __copyet_config_load
+        echo \"GLOBAL_MODS=\$__COPYET_CFG_GLOBAL_MODULES_DIR\"
+        echo \"SITE_CONTACT=\$__COPYET_CFG_ADMIN_CONTACT\"
+    ")"
+    assert_contains "$coexist_out" "Install mode  : local" "local install overrides global install mode"
+    assert_contains "$coexist_out" "Global root   : $glob_prefix" "local install retains COPYET_GLOBAL_PREFIX"
+    assert_contains "$coexist_out" "GLOBAL_MODS=$glob_prefix/modules" "local install retains global modules visibility"
+    assert_contains "$coexist_out" "SITE_CONTACT=custom@cluster.local" "local install inherits site copyet.conf"
+
+    # Global uninstall preserves etc/ and modules/ unless --purge
+    "$REPO_ROOT/bin/copyet-install" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
+    [ ! -e "$glob_profile" ] && pass "global uninstall removes profile.d shim" || fail "profile.d shim remained"
+    [ ! -e "$glob_prefix/releases" ] && pass "global uninstall removes releases/" || fail "releases/ remained"
+    [ -f "$glob_prefix/etc/copyet.conf" ] && pass "global uninstall preserves etc/copyet.conf" || fail "etc/copyet.conf wiped"
+    [ -d "$glob_prefix/modules/core" ] && pass "global uninstall preserves modules/" || fail "modules/ wiped"
+
+    "$REPO_ROOT/bin/copyet-install" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" --purge >/dev/null
+    [ ! -e "$glob_prefix/etc" ] && pass "global uninstall --purge removes etc/" || fail "purge left etc/"
+    [ ! -e "$glob_prefix/modules" ] && pass "global uninstall --purge removes modules/" || fail "purge left modules/"
+    [ -d "$glob_prefix/envs" ] && pass "global uninstall --purge preserves envs/" || fail "purge wiped envs/"
+}
+
+# --- Run All ---
+
+test_syntax_all_scripts
+test_profile_init_and_export
+test_cli_dispatch
+test_config_precedence_and_safety
+test_installer_local
+test_installer_global_and_override
+
+printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
+[ "$TESTS_FAILED" -eq 0 ]

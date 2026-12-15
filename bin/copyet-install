@@ -1,0 +1,557 @@
+#!/usr/bin/env bash
+# copyet-install — Install, stage, activate, update, rollback, or uninstall copyet.
+# Supports local (single OS user) and global (shared NFS / stateless nodes) deployments.
+
+set -euo pipefail
+
+# --- Constants & Source Resolution ---
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SRC_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+FENCE_START="# >>> copyet init >>>"
+FENCE_END="# <<< copyet init <<<"
+CLEANUP_PATHS=()
+
+cleanup_tmp() {
+    local p
+    if [ "${#CLEANUP_PATHS[@]}" -gt 0 ]; then
+        for p in "${CLEANUP_PATHS[@]}"; do
+            if [ -n "$p" ] && [ -e "$p" ]; then
+                rm -rf -- "$p"
+            fi
+        done
+    fi
+}
+trap cleanup_tmp EXIT
+
+# --- Helpers ---
+
+die() {
+    printf '| [ERR] %s\n' "$*" >&2
+    exit 1
+}
+
+info() {
+    printf '| %s\n' "$*"
+}
+
+ok() {
+    printf '| [OK] %s\n' "$*"
+}
+
+warn() {
+    printf '| [WARN] %s\n' "$*" >&2
+}
+
+read_src_version() {
+    local ver_file="$SRC_ROOT/VERSION"
+    local ver=""
+
+    [ -r "$ver_file" ] || die "VERSION file not found at $ver_file"
+    IFS= read -r ver < "$ver_file" || true
+    ver="${ver%$'\r'}"
+    [ -n "$ver" ] || die "VERSION file is empty: $ver_file"
+    validate_version "$ver"
+    printf '%s' "$ver"
+}
+
+validate_version() {
+    local ver="$1"
+    if [ -z "$ver" ] || [[ ! "$ver" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || [[ "$ver" == *".."* ]]; then
+        die "Invalid version identifier: '$ver'"
+    fi
+}
+
+normalize_version() {
+    local raw="$1"
+    local ver="${raw#v}"
+    validate_version "$ver"
+    printf '%s' "$ver"
+}
+
+normalize_prefix() {
+    local p="$1"
+    while [ "${#p}" -gt 1 ] && [ "${p: -1}" = "/" ]; do
+        p="${p%/}"
+    done
+    if [ -z "$p" ] || [ "$p" = "/" ]; then
+        die "Refusing invalid prefix: '${1:-}'"
+    fi
+    printf '%s' "$p"
+}
+
+usage() {
+    local ver
+    ver="$(read_src_version)"
+    cat <<EOF
+| copyet-install v${ver}
+
+Usage:
+  copyet-install <action> (--local | --global --prefix <dir>) [options] [version]
+
+Actions:
+  install                Deploy VERSION, init config/dirs, activate, install shell hook
+  stage                  Deploy VERSION into releases/ without flipping current symlink
+  activate <ver>         Atomically flip current -> releases/v<ver>
+  rollback <ver>         Atomically roll back current -> releases/v<ver>
+  update                 Stage current VERSION and activate it (preserves config & modules)
+  uninstall [--purge]    Remove shell hook & releases (keeps config/modules unless --purge)
+
+Options:
+  --local                Target single OS user install (default: ~/.local/share/copyet)
+  --global               Target shared/system install (requires --prefix <dir>)
+  --prefix <dir>         Installation prefix directory
+  --profile-d <path>     Override global profile.d shim path (default: /etc/profile.d/copyet.sh)
+  --bashrc <path>        Override local rc file path (default: ~/.bashrc)
+  --purge                With uninstall: also remove copyet.conf and module directories
+  -h, --help             Show this help message
+  -v, --version          Show source VERSION
+EOF
+}
+
+# --- Atomic Release Operations ---
+
+deploy_release() {
+    local releases_dir="$1"
+    local ver="$2"
+    local target_dir="${releases_dir}/v${ver}"
+    local stage_tmp=""
+
+    mkdir -p "$releases_dir"
+    stage_tmp="$(mktemp -d "${releases_dir}/.v${ver}.tmp.XXXXXX")"
+    CLEANUP_PATHS+=("$stage_tmp")
+
+    cp "$SRC_ROOT/VERSION" "$stage_tmp/VERSION"
+    mkdir -p "$stage_tmp/bin" "$stage_tmp/init" "$stage_tmp/lib"
+
+    cp -R "$SRC_ROOT/bin/." "$stage_tmp/bin/"
+    cp -R "$SRC_ROOT/init/." "$stage_tmp/init/"
+    cp -R "$SRC_ROOT/lib/." "$stage_tmp/lib/"
+
+    if [ -d "$SRC_ROOT/etc" ]; then
+        mkdir -p "$stage_tmp/etc"
+        cp -R "$SRC_ROOT/etc/." "$stage_tmp/etc/"
+    fi
+    if [ -d "$SRC_ROOT/share" ]; then
+        mkdir -p "$stage_tmp/share"
+        cp -R "$SRC_ROOT/share/." "$stage_tmp/share/"
+    fi
+
+    # Ensure executables under bin/ have +x
+    local f
+    for f in "$stage_tmp/bin"/*; do
+        if [ -f "$f" ]; then
+            chmod 755 "$f"
+        fi
+    done
+
+    # Replace existing release dir for same version if re-staging (e.g. -dev builds)
+    if [ -d "$target_dir" ]; then
+        local backup_dir="${releases_dir}/.v${ver}.old.$$"
+        rm -rf "$backup_dir"
+        mv "$target_dir" "$backup_dir"
+        mv "$stage_tmp" "$target_dir"
+        rm -rf "$backup_dir"
+    else
+        mv "$stage_tmp" "$target_dir"
+    fi
+}
+
+atomic_flip_current() {
+    local link_parent="$1"
+    local releases_dir="$2"
+    local ver="$3"
+    local target_dir="${releases_dir}/v${ver}"
+
+    if [ ! -r "${target_dir}/init/profile.sh" ]; then
+        local avail=""
+        if [ -d "$releases_dir" ]; then
+            avail="$(find "$releases_dir" -mindepth 1 -maxdepth 1 -type d -name 'v*' -printf '%f ' 2>/dev/null || true)"
+        fi
+        die "Release v${ver} not found under ${releases_dir} (available: ${avail:-none})"
+    fi
+
+    local tmp_link="${link_parent}/.current.tmp.$$"
+    rm -f "$tmp_link"
+    ln -s "releases/v${ver}" "$tmp_link"
+    mv -Tf "$tmp_link" "${link_parent}/current"
+}
+
+# --- Shell Hook Management ---
+
+install_global_hook() {
+    local prefix="$1"
+    local profile_d="$2"
+    local profile_dir
+    profile_dir="$(dirname -- "$profile_d")"
+
+    if [ ! -d "$profile_dir" ]; then
+        mkdir -p "$profile_dir" 2>/dev/null || die "Cannot create directory $profile_dir (try sudo or --profile-d)"
+    fi
+    if [ ! -w "$profile_dir" ]; then
+        die "No write permission to $profile_dir (try sudo or --profile-d)"
+    fi
+
+    local tmp_hook
+    tmp_hook="$(mktemp "${profile_dir}/.copyet.sh.tmp.XXXXXX")"
+    cat > "$tmp_hook" <<EOF
+# Managed by copyet-install (global)
+[ -n "\${BASH_VERSION:-}" ] || return 0
+if [ -r "${prefix}/current/init/profile.sh" ]; then
+    # shellcheck source=/dev/null
+    source "${prefix}/current/init/profile.sh"
+fi
+EOF
+    chmod 644 "$tmp_hook"
+    mv -f "$tmp_hook" "$profile_d"
+}
+
+remove_global_hook() {
+    local profile_d="$1"
+    if [ -e "$profile_d" ] || [ -L "$profile_d" ]; then
+        rm -f "$profile_d" || die "Cannot remove $profile_d (try sudo or --profile-d)"
+        ok "Removed shell hook: $profile_d"
+    fi
+}
+
+strip_fenced_block() {
+    local rc_file="$1"
+    local out_file="$2"
+    local in_block=0
+    local line
+
+    : > "$out_file"
+    [ -f "$rc_file" ] || return 0
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$line" = "$FENCE_START" ]; then
+            in_block=1
+            continue
+        fi
+        if [ "$in_block" -eq 1 ]; then
+            if [ "$line" = "$FENCE_END" ]; then
+                in_block=0
+            fi
+            continue
+        fi
+        printf '%s\n' "$line" >> "$out_file"
+    done < "$rc_file"
+}
+
+install_local_hook() {
+    local app_dir="$1"
+    local bashrc="$2"
+    local rc_dir
+    rc_dir="$(dirname -- "$bashrc")"
+
+    mkdir -p "$rc_dir"
+    local tmp_rc
+    tmp_rc="$(mktemp "${rc_dir}/.bashrc.copyet.tmp.XXXXXX")"
+    CLEANUP_PATHS+=("$tmp_rc")
+
+    strip_fenced_block "$bashrc" "$tmp_rc"
+
+    cat >> "$tmp_rc" <<EOF
+${FENCE_START}
+if [ -r "${app_dir}/current/init/profile.sh" ]; then
+    source "${app_dir}/current/init/profile.sh"
+fi
+${FENCE_END}
+EOF
+
+    if [ -f "$bashrc" ]; then
+        chmod --reference="$bashrc" "$tmp_rc" 2>/dev/null || true
+    fi
+    mv -f "$tmp_rc" "$bashrc"
+}
+
+remove_local_hook() {
+    local bashrc="$1"
+    [ -f "$bashrc" ] || return 0
+
+    if ! grep -Fqx "$FENCE_START" "$bashrc"; then
+        return 0
+    fi
+
+    local rc_dir tmp_rc
+    rc_dir="$(dirname -- "$bashrc")"
+    tmp_rc="$(mktemp "${rc_dir}/.bashrc.copyet.tmp.XXXXXX")"
+    CLEANUP_PATHS+=("$tmp_rc")
+
+    strip_fenced_block "$bashrc" "$tmp_rc"
+    chmod --reference="$bashrc" "$tmp_rc" 2>/dev/null || true
+    mv -f "$tmp_rc" "$bashrc"
+    ok "Removed copyet init block from: $bashrc"
+}
+
+# --- Subcommand Handlers ---
+
+do_install() {
+    local mode="$1"
+    local prefix="$2"
+    local profile_d="$3"
+    local bashrc="$4"
+    local ver
+    ver="$(read_src_version)"
+
+    if [ "$mode" = "global" ]; then
+        local releases_dir="${prefix}/releases"
+        info "Installing copyet v${ver} (global) into ${prefix}"
+        mkdir -p "$prefix" "${prefix}/etc" "${prefix}/modules/core" "${prefix}/envs" "${prefix}/images"
+
+        deploy_release "$releases_dir" "$ver"
+        atomic_flip_current "$prefix" "$releases_dir" "$ver"
+
+        if [ -e "${prefix}/etc/copyet.conf" ]; then
+            info "Preserved existing site config: ${prefix}/etc/copyet.conf"
+        elif [ -r "$SRC_ROOT/etc/copyet.conf.example" ]; then
+            cp "$SRC_ROOT/etc/copyet.conf.example" "${prefix}/etc/copyet.conf"
+            ok "Initialized site config: ${prefix}/etc/copyet.conf"
+        fi
+
+        install_global_hook "$prefix" "$profile_d"
+        ok "Installed global shell hook: ${profile_d}"
+        ok "Active release: ${prefix}/current -> releases/v${ver}"
+    else
+        local app_dir="${prefix}/app"
+        local releases_dir="${app_dir}/releases"
+        local config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/copyet"
+        info "Installing copyet v${ver} (local) into ${prefix}"
+        mkdir -p "$app_dir" "${prefix}/modules" "${prefix}/modules-byadmin" "$config_dir"
+
+        deploy_release "$releases_dir" "$ver"
+        atomic_flip_current "$app_dir" "$releases_dir" "$ver"
+        install_local_hook "$app_dir" "$bashrc"
+
+        ok "Updated shell hook: ${bashrc}"
+        ok "Active release: ${app_dir}/current -> releases/v${ver}"
+        info "Run 'source ${bashrc}' (or open a new shell) to activate copyet / pyet."
+    fi
+}
+
+do_stage() {
+    local mode="$1"
+    local prefix="$2"
+    local ver releases_dir
+    ver="$(read_src_version)"
+
+    if [ "$mode" = "global" ]; then
+        releases_dir="${prefix}/releases"
+    else
+        releases_dir="${prefix}/app/releases"
+    fi
+
+    info "Staging copyet v${ver} (${mode}) into ${releases_dir}/v${ver}"
+    deploy_release "$releases_dir" "$ver"
+    ok "Staged release v${ver} (current symlink unchanged)"
+    local activate_hint="copyet-install activate --${mode}"
+    if [ "$mode" = "global" ]; then
+        activate_hint="${activate_hint} --prefix ${prefix}"
+    fi
+    info "Canary test : source ${releases_dir}/v${ver}/init/profile.sh"
+    info "Activate    : ${activate_hint} ${ver}"
+}
+
+do_activate() {
+    local action="$1"
+    local mode="$2"
+    local prefix="$3"
+    local target_ver="$4"
+    local ver link_parent releases_dir
+
+    ver="$(normalize_version "$target_ver")"
+    if [ "$mode" = "global" ]; then
+        link_parent="$prefix"
+        releases_dir="${prefix}/releases"
+    else
+        link_parent="${prefix}/app"
+        releases_dir="${prefix}/app/releases"
+    fi
+
+    atomic_flip_current "$link_parent" "$releases_dir" "$ver"
+    if [ "$action" = "rollback" ]; then
+        ok "Rolled back ${link_parent}/current -> releases/v${ver}"
+    else
+        ok "Activated ${link_parent}/current -> releases/v${ver}"
+    fi
+}
+
+do_update() {
+    local mode="$1"
+    local prefix="$2"
+    local ver
+    ver="$(read_src_version)"
+
+    do_stage "$mode" "$prefix"
+    do_activate "activate" "$mode" "$prefix" "$ver"
+}
+
+do_uninstall() {
+    local mode="$1"
+    local prefix="$2"
+    local profile_d="$3"
+    local bashrc="$4"
+    local purge="$5"
+
+    if [ "$mode" = "global" ]; then
+        info "Uninstalling copyet (global) from ${prefix}"
+        remove_global_hook "$profile_d"
+
+        rm -f "${prefix}/current"
+        rm -rf "${prefix}/releases"
+        ok "Removed releases and current symlink under ${prefix}"
+
+        if [ "$purge" -eq 1 ]; then
+            rm -rf "${prefix}/etc" "${prefix}/modules"
+            ok "Purged site config and modules under ${prefix} (envs/ and images/ preserved)"
+        else
+            info "Preserved ${prefix}/etc and ${prefix}/modules (pass --purge to remove)"
+        fi
+    else
+        local config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/copyet"
+        info "Uninstalling copyet (local) from ${prefix}"
+        remove_local_hook "$bashrc"
+
+        rm -rf "${prefix}/app"
+        ok "Removed ${prefix}/app"
+
+        if [ "$purge" -eq 1 ]; then
+            rm -rf "${prefix}/modules" "${prefix}/modules-byadmin"
+            rm -f "${config_dir}/copyet.conf"
+            rmdir "$config_dir" 2>/dev/null || true
+            rmdir "$prefix" 2>/dev/null || true
+            ok "Purged local config and module directories (~/copyet-envs and ~/copyet-images preserved)"
+        else
+            info "Preserved ${prefix}/modules, ${prefix}/modules-byadmin, and ${config_dir} (pass --purge to remove)"
+        fi
+    fi
+}
+
+# --- Main CLI Parser ---
+
+main() {
+    if [ "$#" -eq 0 ]; then
+        usage
+        exit 0
+    fi
+
+    local action=""
+    local mode=""
+    local prefix=""
+    local profile_d="${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}"
+    local bashrc="${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}"
+    local purge=0
+    local target_ver=""
+
+    case "$1" in
+        -h|--help|help)
+            usage
+            exit 0
+            ;;
+        -v|--version|version)
+            printf 'copyet-install v%s\n' "$(read_src_version)"
+            exit 0
+            ;;
+        install|stage|activate|rollback|update|uninstall)
+            action="$1"
+            shift
+            ;;
+        *)
+            die "Unknown action: '$1' (run 'copyet-install --help' for usage)"
+            ;;
+    esac
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --local)
+                [ -z "$mode" ] || die "Specify only one of --local or --global"
+                mode="local"
+                shift
+                ;;
+            --global)
+                [ -z "$mode" ] || die "Specify only one of --local or --global"
+                mode="global"
+                shift
+                ;;
+            --prefix)
+                [ "$#" -ge 2 ] || die "--prefix requires a directory argument"
+                prefix="$2"
+                shift 2
+                ;;
+            --prefix=*)
+                prefix="${1#--prefix=}"
+                shift
+                ;;
+            --profile-d)
+                [ "$#" -ge 2 ] || die "--profile-d requires a file path argument"
+                profile_d="$2"
+                shift 2
+                ;;
+            --bashrc)
+                [ "$#" -ge 2 ] || die "--bashrc requires a file path argument"
+                bashrc="$2"
+                shift 2
+                ;;
+            --purge)
+                purge=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            -*)
+                die "Unknown option: '$1'"
+                ;;
+            *)
+                if [ -z "$target_ver" ]; then
+                    target_ver="$1"
+                else
+                    die "Unexpected extra argument: '$1'"
+                fi
+                shift
+                ;;
+        esac
+    done
+
+    [ -n "$mode" ] || die "Must specify either --local or --global"
+
+    if [ "$mode" = "global" ]; then
+        [ -n "$prefix" ] || die "--global requires --prefix <dir>"
+    else
+        if [ -z "$prefix" ]; then
+            prefix="${HOME}/.local/share/copyet"
+        fi
+    fi
+
+    prefix="$(normalize_prefix "$prefix")"
+
+    if [ "$purge" -eq 1 ] && [ "$action" != "uninstall" ]; then
+        die "--purge is only valid with 'uninstall'"
+    fi
+
+    case "$action" in
+        install)
+            [ -z "$target_ver" ] || die "'install' does not take a positional version argument"
+            do_install "$mode" "$prefix" "$profile_d" "$bashrc"
+            ;;
+        stage)
+            [ -z "$target_ver" ] || die "'stage' does not take a positional version argument"
+            do_stage "$mode" "$prefix"
+            ;;
+        activate|rollback)
+            [ -n "$target_ver" ] || die "'${action}' requires a <version> argument"
+            do_activate "$action" "$mode" "$prefix" "$target_ver"
+            ;;
+        update)
+            [ -z "$target_ver" ] || die "'update' does not take a positional version argument"
+            do_update "$mode" "$prefix"
+            ;;
+        uninstall)
+            [ -z "$target_ver" ] || die "'uninstall' does not take a positional version argument"
+            do_uninstall "$mode" "$prefix" "$profile_d" "$bashrc" "$purge"
+            ;;
+    esac
+}
+
+main "$@"
