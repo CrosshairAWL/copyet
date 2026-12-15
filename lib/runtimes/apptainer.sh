@@ -389,3 +389,60 @@ __copyet_runtime_apptainer_unload() {
     unset COPYET_ACTIVE_CONTAINER_FLAGS
     return 0
 }
+
+__copyet_runtime_apptainer_pull() {
+    local provider="$1"
+    local source_ref="$2"
+    local manager="$3"
+    local image_path="$4"
+    local uri="$5"
+    local parent_dir=""
+
+    if [ -z "$uri" ]; then
+        __copyet_ui_err "Container pull requires a source URI (e.g., docker://repo/image:tag)."
+        return 1
+    fi
+
+    if [ -e "$image_path" ]; then
+        __copyet_ui_err "Target container image already exists: '${image_path}'"
+        return 1
+    fi
+
+    parent_dir="$(dirname -- "$image_path")"
+    mkdir -p "$parent_dir" || {
+        __copyet_ui_err "Cannot create parent directory: '${parent_dir}'"
+        return 1
+    }
+
+    __copyet_runtime_apptainer_require_provider || return 1
+
+    # Run pull in subshell with TMPDIR/CACHEDIR guardrails (never pollutes caller shell)
+    (
+        if [ "$provider" = "lmod" ]; then
+            if declare -F module >/dev/null 2>&1 || command -v module >/dev/null 2>&1; then
+                module load "$source_ref" || return 1
+            else
+                __copyet_ui_err "Lmod 'module' command not found while loading '${source_ref}'."
+                return 1
+            fi
+        fi
+
+        if ! __copyet_container_provider_locate "$provider" "$source_ref" "$manager" || [ -z "${__COPYET_CONTAINER_BIN:-}" ]; then
+            __copyet_ui_err "Could not locate '${manager}' executable for provider '${provider}' (${source_ref})."
+            return 1
+        fi
+
+        if [ -z "${APPTAINER_TMPDIR:-}" ] && [ -n "${__COPYET_CFG_APPTAINER_TMPDIR:-}" ]; then
+            mkdir -p "$__COPYET_CFG_APPTAINER_TMPDIR" 2>/dev/null || true
+            export APPTAINER_TMPDIR="$__COPYET_CFG_APPTAINER_TMPDIR"
+            export SINGULARITY_TMPDIR="$__COPYET_CFG_APPTAINER_TMPDIR"
+        fi
+        if [ -z "${APPTAINER_CACHEDIR:-}" ] && [ -n "${__COPYET_CFG_APPTAINER_CACHEDIR:-}" ]; then
+            mkdir -p "$__COPYET_CFG_APPTAINER_CACHEDIR" 2>/dev/null || true
+            export APPTAINER_CACHEDIR="$__COPYET_CFG_APPTAINER_CACHEDIR"
+            export SINGULARITY_CACHEDIR="$__COPYET_CFG_APPTAINER_CACHEDIR"
+        fi
+
+        "$__COPYET_CONTAINER_BIN" pull "$image_path" "$uri"
+    )
+}

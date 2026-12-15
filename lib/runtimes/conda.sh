@@ -75,3 +75,49 @@ __copyet_runtime_conda_unload() {
 
     return 0
 }
+
+__copyet_runtime_conda_create() {
+    local provider="$1"
+    local source_ref="$2"
+    local manager="$3"
+    local env_path="$4"
+    local py_ver="${5:-}"
+    local parent_dir=""
+
+    if [ -e "$env_path" ]; then
+        __copyet_ui_err "Target Conda environment path already exists: '${env_path}'"
+        return 1
+    fi
+
+    parent_dir="$(dirname -- "$env_path")"
+    mkdir -p "$parent_dir" || {
+        __copyet_ui_err "Cannot create parent directory: '${parent_dir}'"
+        return 1
+    }
+
+    __copyet_runtime_conda_require_provider || return 1
+
+    # Run build inside a subshell so temporary Lmod/hook loads never pollute caller shell
+    (
+        if [ "$provider" = "lmod" ]; then
+            if declare -F module >/dev/null 2>&1 || command -v module >/dev/null 2>&1; then
+                module load "$source_ref" || return 1
+            else
+                __copyet_ui_err "Lmod 'module' command not found while loading '${source_ref}'."
+                return 1
+            fi
+        fi
+
+        if ! __copyet_conda_provider_locate "$provider" "$source_ref" "$manager" || [ -z "${__COPYET_CONDA_BIN:-}" ]; then
+            __copyet_ui_err "Could not locate executable '${manager}' for provider '${provider}' (${source_ref})."
+            return 1
+        fi
+
+        local args=(create -y -p "$env_path")
+        if [ -n "$py_ver" ]; then
+            args+=("python=${py_ver}")
+        fi
+
+        "$__COPYET_CONDA_BIN" "${args[@]}"
+    )
+}

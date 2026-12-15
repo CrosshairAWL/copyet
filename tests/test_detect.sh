@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# M5 tests: provider scanning, "forgot creator/platform" adoption heuristics,
+# and `pyet envcreate` (create + adopt, CLI flags + interactive wizard, guardrails).
+
+set -euo pipefail
+
+REPO_ROOT="${COPYET_TEST_REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
+TMP_ROOT="$(mktemp -d)"
+trap 'rm -rf -- "$TMP_ROOT"' EXIT
+
+TESTS_PASSED=0
+TESTS_FAILED=0
+
+pass() {
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf '  [ok] %s\n' "$1"
+}
+
+fail() {
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf '  [FAIL] %s\n' "$1" >&2
+}
+
+assert_eq() {
+    local actual="$1"
+    local expected="$2"
+    local msg="$3"
+    if [ "$actual" = "$expected" ]; then
+        pass "$msg"
+    else
+        fail "$msg (expected: '$expected', actual: '$actual')"
+    fi
+}
+
+assert_contains() {
+    local haystack="$1"
+    local needle="$2"
+    local msg="$3"
+    case "$haystack" in
+        *"$needle"*) pass "$msg" ;;
+        *) fail "$msg (missing '$needle')" ;;
+    esac
+}
+
+# --- Mock Fixtures ---
+
+FIX_HOME="$TMP_ROOT/home"
+MOCK_BIN="$TMP_ROOT/mock_bin"
+GLOBAL_PREFIX="$TMP_ROOT/global"
+mkdir -p "$FIX_HOME/.local/bin" "$FIX_HOME/miniforge3/bin" "$MOCK_BIN" "$GLOBAL_PREFIX/modules/core" "$GLOBAL_PREFIX/modules/bio"
+
+# Mock local miniforge3 (mamba + conda)
+cat > "$FIX_HOME/miniforge3/bin/mamba" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "create" ]; then
+    target=""
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = "-p" ]; then target="$2"; shift 2; continue; fi
+        shift
+    done
+    mkdir -p "$target/conda-meta"
+    printf '# cmd: %s/bin/mamba create -p %s\n' "$HOME/miniforge3" "$target" > "$target/conda-meta/history"
+    exit 0
+fi
+exit 0
+EOF
+cp "$FIX_HOME/miniforge3/bin/mamba" "$FIX_HOME/miniforge3/bin/conda"
+chmod +x "$FIX_HOME/miniforge3/bin/mamba" "$FIX_HOME/miniforge3/bin/conda"
+
+# Mock local micromamba
+cat > "$FIX_HOME/.local/bin/micromamba" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$FIX_HOME/.local/bin/micromamba"
+
+# Mock python3 in MOCK_BIN
+cat > "$MOCK_BIN/python3" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-m" ] && [ "${2:-}" = "venv" ] && [ -n "${3:-}" ]; then
+    mkdir -p "$3/bin"
+    printf 'home = %s\nversion = 3.11.5\n' "$(dirname -- "$0")" > "$3/pyvenv.cfg"
+    printf 'VIRTUAL_ENV="%s"\nexport VIRTUAL_ENV\ndeactivate(){ unset VIRTUAL_ENV; }\n' "$3" > "$3/bin/activate"
+    exit 0
+fi
+exit 0
+EOF
+chmod +x "$MOCK_BIN/python3"
+
+# Mock apptainer in MOCK_BIN
+cat > "$MOCK_BIN/apptainer" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "pull" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ]; then
+    printf '#!/usr/bin/env run-singularity\nSIF_MAGIC pulled from %s (TMP=%s)\n' "$3" "${APPTAINER_TMPDIR:-}" > "$2"
+    exit 0
+fi
+exit 0
+EOF
+chmod +x "$MOCK_BIN/apptainer"
+
+# Mock Lmod script (emits `module -t avail` to stderr just like real Lmod!)
+LMOD_MOCK="$TMP_ROOT/lmod_mock.sh"
+cat > "$LMOD_MOCK" <<EOF
+module() {
+    case "\${1:-}" in
+        -t)
+            if [ "\${2:-}" = "avail" ]; then
+                cat >&2 <<'AVAIL'
+/share/software/modules/all:
+Anaconda3/2025.06-1
+Python/3.11.5
+Apptainer/1.4.2
+CUDA/12.4.0
+AVAIL
+                return 0
+            fi
+            ;;
+        show)
+            case "\${2:-}" in
+                Anaconda3/2025.06-1)
+                    echo 'prepend_path("PATH","/share/software/Anaconda3/2025.06-1/bin")' >&2
+                    ;;
+                Python/3.11.5)
+                    echo 'prepend_path("PATH","/share/software/Python/3.11.5/bin")' >&2
+                    ;;
+            esac
+            return 0
+            ;;
+        load)
+            if [ "\${2:-}" = "Anaconda3/2025.06-1" ]; then
+                export PATH="${FIX_HOME}/miniforge3/bin:\$PATH"
+            fi
+            if [ "\${2:-}" = "Python/3.11.5" ]; then
+                export PATH="${MOCK_BIN}:\$PATH"
+            fi
+            return 0
+            ;;
+    esac
+}
+EOF
+
+# Existing envs/images to adopt
+ADOPT_CONDA_LOCAL="$TMP_ROOT/old_envs/exp01"
+mkdir -p "$ADOPT_CONDA_LOCAL/conda-meta"
+printf '# cmd: %s/miniforge3/bin/mamba create -p %s python=3.11\n' "$FIX_HOME" "$ADOPT_CONDA_LOCAL" > "$ADOPT_CONDA_LOCAL/conda-meta/history"
+
+ADOPT_CONDA_LMOD="$TMP_ROOT/old_envs/eb_conda"
+mkdir -p "$ADOPT_CONDA_LMOD/conda-meta"
+printf '# cmd: /share/software/Anaconda3/2025.06-1/bin/conda create -p %s\n' "$ADOPT_CONDA_LMOD" > "$ADOPT_CONDA_LMOD/conda-meta/history"
+
+ADOPT_CONDA_MISSING="$TMP_ROOT/old_envs/orphan_conda"
+mkdir -p "$ADOPT_CONDA_MISSING/conda-meta"
+printf '# cmd: /deleted/old_miniconda/bin/conda create -p %s\n' "$ADOPT_CONDA_MISSING" > "$ADOPT_CONDA_MISSING/conda-meta/history"
+
+ADOPT_VENV_SYS="$TMP_ROOT/old_venvs/sys_v"
+mkdir -p "$ADOPT_VENV_SYS/bin"
+printf 'home = /usr/bin\nversion = 3.11.2\n' > "$ADOPT_VENV_SYS/pyvenv.cfg"
+printf '# activate\n' > "$ADOPT_VENV_SYS/bin/activate"
+
+ADOPT_VENV_LMOD="$TMP_ROOT/old_venvs/lmod_v"
+mkdir -p "$ADOPT_VENV_LMOD/bin"
+printf 'home = /share/software/Python/3.11.5/bin\nversion = 3.11.5\n' > "$ADOPT_VENV_LMOD/pyvenv.cfg"
+printf '# activate\n' > "$ADOPT_VENV_LMOD/bin/activate"
+
+ADOPT_SIF_NOEXT="$TMP_ROOT/old_images/af2_image"
+mkdir -p "$TMP_ROOT/old_images"
+printf '#!/usr/bin/env run-singularity\nSIF_MAGIC mock binary\n' > "$ADOPT_SIF_NOEXT"
+
+# --- 1. Provider scanning across PATH, Lmod, and local roots ---
+
+test_provider_scanning() {
+    local out
+    out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/lib/providers/detect.sh'
+
+            __copyet_detect_conda_providers
+            printf 'CONDA:%s\n' \"\${__COPYET_DET_LABELS[@]}\"
+
+            __copyet_detect_python_providers
+            printf 'PY:%s\n' \"\${__COPYET_DET_LABELS[@]}\"
+
+            __copyet_detect_container_providers
+            printf 'CONT:%s\n' \"\${__COPYET_DET_LABELS[@]}\"
+        ")"
+
+    assert_contains "$out" "CONDA:lmod (Anaconda3/2025.06-1) [conda]" "scans Lmod Conda modules from module -t avail stderr"
+    assert_contains "$out" "CONDA:local (${FIX_HOME}/miniforge3) [mamba]" "scans ~/miniforge3 local mamba root"
+    assert_contains "$out" "CONDA:local (${FIX_HOME}/.local/bin/micromamba) [micromamba]" "scans ~/.local/bin/micromamba"
+    assert_contains "$out" "PY:lmod (Python/3.11.5) [venv]" "scans Lmod Python module"
+    assert_contains "$out" "CONT:system (${MOCK_BIN}/apptainer) [apptainer]" "scans PATH apptainer"
+    assert_contains "$out" "CONT:lmod (Apptainer/1.4.2) [apptainer]" "scans Lmod Apptainer module"
+}
+
+# --- 2. Forgotten creator/platform adoption heuristics ---
+
+test_adoption_heuristics() {
+    local out
+    out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/lib/providers/detect.sh'
+
+            __copyet_detect_adopt_target '$ADOPT_CONDA_LOCAL'
+            echo \"C_LOCAL=\$__COPYET_ADOPT_TYPE|\$__COPYET_ADOPT_PROVIDER|\$__COPYET_ADOPT_SOURCE|\$__COPYET_ADOPT_MANAGER|\$__COPYET_ADOPT_AMBIGUOUS\"
+
+            __copyet_detect_adopt_target '$ADOPT_CONDA_LMOD'
+            echo \"C_LMOD=\$__COPYET_ADOPT_TYPE|\$__COPYET_ADOPT_PROVIDER|\$__COPYET_ADOPT_SOURCE|\$__COPYET_ADOPT_MANAGER|\$__COPYET_ADOPT_AMBIGUOUS\"
+
+            __copyet_detect_adopt_target '$ADOPT_CONDA_MISSING'
+            echo \"C_MISS=\$__COPYET_ADOPT_TYPE|\$__COPYET_ADOPT_AMBIGUOUS|\$__COPYET_ADOPT_PROVIDER\"
+
+            __copyet_detect_adopt_target '$ADOPT_VENV_SYS'
+            echo \"V_SYS=\$__COPYET_ADOPT_TYPE|\$__COPYET_ADOPT_PROVIDER|\$__COPYET_ADOPT_MANAGER|\$__COPYET_ADOPT_AMBIGUOUS\"
+
+            __copyet_detect_adopt_target '$ADOPT_VENV_LMOD'
+            echo \"V_LMOD=\$__COPYET_ADOPT_TYPE|\$__COPYET_ADOPT_PROVIDER|\$__COPYET_ADOPT_SOURCE|\$__COPYET_ADOPT_AMBIGUOUS\"
+
+            __copyet_detect_adopt_target '$ADOPT_SIF_NOEXT'
+            echo \"SIF=\$__COPYET_ADOPT_TYPE|\$__COPYET_ADOPT_MANAGER|\$__COPYET_ADOPT_AMBIGUOUS\"
+
+            __copyet_detect_adopt_target 'nvidia/pytorch:24.08' || echo \"PHASE2=\$__COPYET_ADOPT_HINT\"
+        ")"
+
+    assert_contains "$out" "C_LOCAL=conda|local|${FIX_HOME}/miniforge3|mamba|0" "infers local miniforge3 mamba from conda-meta/history"
+    assert_contains "$out" "C_LMOD=conda|lmod|Anaconda3/2025.06-1|conda|0" "matches Lmod Anaconda3 module from conda-meta/history"
+    assert_contains "$out" "C_MISS=conda|1|" "flags missing original Conda root as ambiguous and proposes working provider"
+    assert_contains "$out" "V_SYS=venv|system|venv|0" "infers system Python from pyvenv.cfg"
+    assert_contains "$out" "V_LMOD=venv|lmod|Python/3.11.5|0" "matches Lmod Python module from pyvenv.cfg home"
+    assert_contains "$out" "SIF=apptainer|apptainer|0" "identifies SIF magic header even without .sif extension"
+    assert_contains "$out" "PHASE2=Non-file image reference 'nvidia/pytorch:24.08' (Docker/Podman adoption is reserved for Phase 2)" "reports Phase 2 reservation for repo:tag refs"
+}
+
+# --- 3. envcreate CLI (create + adopt + global + guardrails) ---
+
+test_envcreate_cli() {
+    local out
+    out="$(HOME="$FIX_HOME" \
+        COPYET_GLOBAL_PREFIX="$GLOBAL_PREFIX" \
+        COPYET_APPTAINER_TMPDIR="$TMP_ROOT/app_tmp" \
+        PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" \
+        SLURM_JOB_ID=111 \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+
+            # 1. Create Conda env + default symlink
+            pyet --no-color envcreate --mode create --type conda --name pytorch/2.4-cuda12.4 \
+                --provider lmod --source Anaconda3/2025.06-1 --manager conda \
+                --python 3.11 --lmod CUDA/12.4.0 --tags gpu,cuda12 --info 'PyTorch 2.4 GPU' --set-default
+            pyet --no-color info pytorch
+
+            # 2. Create Python Venv
+            pyet --no-color envcreate --mode create --type venv --name tools/postproc \
+                --provider local --source '${MOCK_BIN}/python3'
+
+            # 3. Pull Apptainer image into default image dir
+            pyet --no-color envcreate --mode create --type apptainer --name bio/blast-2.15 \
+                --uri docker://ncbi/blast:2.15.0 --flag '--bind /data:/data'
+
+            # 4. Adopt into global category (bio) with --set-default
+            pyet --no-color envcreate --mode adopt --path '$ADOPT_SIF_NOEXT' \
+                --name alphafold/2.3.2 --global bio --set-default --tags bio,gpu
+
+            # 5. Guardrails: reserved CLI subcommand name rejected
+            pyet --no-color envcreate --mode adopt --path '$ADOPT_VENV_SYS' --name list >/dev/null 2>&1 \
+                && echo 'RES_RC=0' || echo \"RES_RC=\$?\"
+
+            # 6. Guardrails: flat + folder collision rejected (pytorch/ exists -> flat pytorch blocked)
+            pyet --no-color envcreate --mode adopt --path '$ADOPT_VENV_SYS' --name pytorch >/dev/null 2>&1 \
+                && echo 'COL_RC=0' || echo \"COL_RC=\$?\"
+
+            # 7. Guardrails: overwrite refused without --force
+            pyet --no-color envcreate --mode adopt --path '$ADOPT_VENV_SYS' --name tools/postproc >/dev/null 2>&1 \
+                && echo 'OVR_RC=0' || echo \"OVR_RC=\$?\"
+        ")"
+
+    assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet" "envcreate created versioned Conda module"
+    assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/pytorch/default")" "2.4-cuda12.4.copyet" "envcreate --set-default created default symlink"
+    [ -d "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta" ] && pass "envcreate built Conda env in default COPYET_DEFAULT_ENV_DIR" || fail "missing created Conda env"
+    assert_contains "$out" "Lmod deps     : CUDA/12.4.0" "generated .copyet parses cleanly in pyet info"
+    [ -f "${FIX_HOME}/copyet-envs/tools_postproc/pyvenv.cfg" ] && pass "envcreate built Python venv in default dir" || fail "missing created venv"
+    [ -f "${FIX_HOME}/copyet-images/bio_blast-2.15.sif" ] && pass "envcreate pulled Apptainer .sif into default image dir" || fail "missing pulled sif"
+    assert_contains "$(cat "${FIX_HOME}/copyet-images/bio_blast-2.15.sif")" "TMP=${TMP_ROOT}/app_tmp" "Apptainer pull respected COPYET_APPTAINER_TMPDIR guardrail"
+    [ -f "${GLOBAL_PREFIX}/modules/bio/alphafold/2.3.2.copyet" ] && pass "envcreate --global bio wrote module into global bio category" || fail "missing global bio module"
+    assert_eq "$(readlink "${GLOBAL_PREFIX}/modules/bio/alphafold/default")" "2.3.2.copyet" "envcreate --global --set-default created global default symlink"
+    assert_contains "$out" "RES_RC=2" "envcreate rejects reserved CLI subcommand name 'list'"
+    assert_contains "$out" "COL_RC=1" "envcreate rejects flat + versioned folder collision"
+    assert_contains "$out" "OVR_RC=1" "envcreate refuses overwrite without --force"
+}
+
+# --- 4. Interactive adopt wizard ---
+
+test_envcreate_interactive_wizard() {
+    local out
+    out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n%s\ny\nexp/01\nml, cpu\nn\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
+        ")"
+
+    assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
+    assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
+    assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
+    assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
+}
+
+# --- Run All ---
+
+test_provider_scanning
+test_adoption_heuristics
+test_envcreate_cli
+test_envcreate_interactive_wizard
+
+printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
+[ "$TESTS_FAILED" -eq 0 ]

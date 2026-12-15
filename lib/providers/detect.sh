@@ -1,0 +1,554 @@
+# shellcheck shell=bash
+# Provider discovery (Local PATH, System/OS, Lmod) and "forgot creator/platform"
+# adoption heuristics for Conda, Python Venv, and Apptainer/Singularity.
+# Sourced into caller shell: never use set -e/-u/pipefail or exit.
+
+# --- Internal Helpers ---
+
+__copyet_detect_reset_list() {
+    __COPYET_DET_PROVIDERS=()
+    __COPYET_DET_SOURCES=()
+    __COPYET_DET_MANAGERS=()
+    __COPYET_DET_LABELS=()
+}
+
+__copyet_detect_add_entry() {
+    local prov="$1"
+    local src="$2"
+    local mgr="$3"
+    local label="${4:-}"
+    local idx=0
+
+    if [ "${#__COPYET_DET_PROVIDERS[@]}" -gt 0 ]; then
+        for idx in "${!__COPYET_DET_PROVIDERS[@]}"; do
+            if [ "${__COPYET_DET_PROVIDERS[$idx]}" = "$prov" ] \
+                && [ "${__COPYET_DET_SOURCES[$idx]}" = "$src" ] \
+                && [ "${__COPYET_DET_MANAGERS[$idx]}" = "$mgr" ]; then
+                return 0
+            fi
+        done
+    fi
+
+    if [ -z "$label" ]; then
+        label="${prov} (${src}) [${mgr}]"
+    fi
+
+    __COPYET_DET_PROVIDERS+=("$prov")
+    __COPYET_DET_SOURCES+=("$src")
+    __COPYET_DET_MANAGERS+=("$mgr")
+    __COPYET_DET_LABELS+=("$label")
+}
+
+__copyet_detect_classify_path() {
+    local p="$1"
+    local home_val="${HOME:-}"
+    if [ -n "$home_val" ] && [[ "$p" == "${home_val}"/* ]]; then
+        printf 'local'
+    else
+        printf 'system'
+    fi
+}
+
+__copyet_detect_lmod_available() {
+    declare -F module >/dev/null 2>&1 || command -v module >/dev/null 2>&1
+}
+
+# Lists Lmod modules matching extended regex (case-insensitive) from LOADEDMODULES
+# and `module -t avail`, deduplicated into __COPYET_DET_LMOD_MATCHES.
+__copyet_detect_lmod_matching() {
+    local pattern="$1"
+    local parts=()
+    local line="" item="" trimmed=""
+    local -A seen=()
+
+    __COPYET_DET_LMOD_MATCHES=()
+
+    # 1. Check currently loaded modules first
+    if [ -n "${LOADEDMODULES:-}" ]; then
+        IFS=':' read -r -a parts <<< "$LOADEDMODULES"
+        if [ "${#parts[@]}" -gt 0 ]; then
+            for item in "${parts[@]}"; do
+                [ -n "$item" ] || continue
+                if printf '%s\n' "$item" | grep -Eqi "$pattern"; then
+                    if [ -z "${seen[$item]+x}" ]; then
+                        seen["$item"]=1
+                        __COPYET_DET_LMOD_MATCHES+=("$item")
+                    fi
+                fi
+            done
+        fi
+    fi
+
+    # 2. Scan `module -t avail` (Lmod prints terse list to stderr)
+    if __copyet_detect_lmod_available; then
+        while IFS= read -r line; do
+            line="${line%$'\r'}"
+            trimmed="${line#"${line%%[![:space:]]*}"}"
+            trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+            [ -n "$trimmed" ] || continue
+            # Skip directory header lines (ending in :) and directory-only entries (ending in /)
+            case "$trimmed" in
+                *:|*/) continue ;;
+            esac
+            if printf '%s\n' "$trimmed" | grep -Eqi "$pattern"; then
+                if [ -z "${seen[$trimmed]+x}" ]; then
+                    seen["$trimmed"]=1
+                    __COPYET_DET_LMOD_MATCHES+=("$trimmed")
+                fi
+            fi
+        done < <(module -t avail 2>&1 || true)
+    fi
+}
+
+# --- Available Provider Scanners ---
+
+__copyet_detect_conda_providers() {
+    local mgr="" bin_path="" bin_dir="" root_dir="" prov=""
+    local lmod_mod="" inferred_mgr="" local_root=""
+
+    __copyet_detect_reset_list
+
+    # 1. Active PATH executables
+    for mgr in conda mamba micromamba; do
+        bin_path="$(type -P "$mgr" 2>/dev/null || true)"
+        [ -n "$bin_path" ] || continue
+        prov="$(__copyet_detect_classify_path "$bin_path")"
+        if [ "$mgr" = "micromamba" ]; then
+            __copyet_detect_add_entry "$prov" "$bin_path" "$mgr"
+        else
+            bin_dir="$(dirname -- "$bin_path")"
+            case "$bin_dir" in
+                */bin|*/condabin) root_dir="${bin_dir%/*}" ;;
+                *) root_dir="$bin_dir" ;;
+            esac
+            __copyet_detect_add_entry "$prov" "$root_dir" "$mgr"
+        fi
+    done
+
+    # 2. Lmod modules (loaded + avail)
+    __copyet_detect_lmod_matching 'conda|anaconda|miniconda|miniforge|mamba'
+    if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then
+        for lmod_mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+            case "${lmod_mod,,}" in
+                *micromamba*) inferred_mgr="micromamba" ;;
+                *miniforge*|*mambaforge*|*mamba*) inferred_mgr="mamba" ;;
+                *) inferred_mgr="conda" ;;
+            esac
+            __copyet_detect_add_entry "lmod" "$lmod_mod" "$inferred_mgr"
+        done
+    fi
+
+    # 3. Common local installation roots
+    if [ -n "${HOME:-}" ]; then
+        for local_root in "${HOME}/miniforge3" "${HOME}/mambaforge" "${HOME}/miniconda3" "${HOME}/anaconda3"; do
+            [ -d "$local_root" ] || continue
+            if [ -x "${local_root}/bin/mamba" ] || [ -x "${local_root}/condabin/mamba" ] || [ -r "${local_root}/etc/profile.d/mamba.sh" ]; then
+                __copyet_detect_add_entry "local" "$local_root" "mamba"
+            fi
+            if [ -x "${local_root}/bin/conda" ] || [ -x "${local_root}/condabin/conda" ] || [ -r "${local_root}/etc/profile.d/conda.sh" ]; then
+                __copyet_detect_add_entry "local" "$local_root" "conda"
+            fi
+        done
+
+        if [ -x "${HOME}/.local/bin/micromamba" ]; then
+            __copyet_detect_add_entry "local" "${HOME}/.local/bin/micromamba" "micromamba"
+        fi
+    fi
+
+    return 0
+}
+
+__copyet_detect_python_providers() {
+    local bin_path="" prov="" lmod_mod=""
+
+    __copyet_detect_reset_list
+
+    # 1. Active PATH python3
+    bin_path="$(type -P python3 2>/dev/null || true)"
+    if [ -n "$bin_path" ]; then
+        prov="$(__copyet_detect_classify_path "$bin_path")"
+        __copyet_detect_add_entry "$prov" "$bin_path" "venv"
+    fi
+
+    # 2. Standard system python3
+    if [ -x "/usr/bin/python3" ]; then
+        __copyet_detect_add_entry "system" "/usr/bin/python3" "venv"
+    fi
+
+    # 3. Lmod Python modules
+    __copyet_detect_lmod_matching '^python3?(/|$)'
+    if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then
+        for lmod_mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+            __copyet_detect_add_entry "lmod" "$lmod_mod" "venv"
+        done
+    fi
+
+    return 0
+}
+
+__copyet_detect_container_providers() {
+    local mgr="" bin_path="" prov="" lmod_mod="" inferred_mgr=""
+
+    __copyet_detect_reset_list
+
+    # 1. Active PATH apptainer / singularity (Phase 2 slots: podman, docker)
+    for mgr in apptainer singularity; do
+        bin_path="$(type -P "$mgr" 2>/dev/null || true)"
+        [ -n "$bin_path" ] || continue
+        prov="$(__copyet_detect_classify_path "$bin_path")"
+        __copyet_detect_add_entry "$prov" "$bin_path" "$mgr"
+    done
+
+    # 2. Lmod container modules
+    __copyet_detect_lmod_matching 'apptainer|singularity'
+    if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then
+        for lmod_mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+            case "${lmod_mod,,}" in
+                *singularity*) inferred_mgr="singularity" ;;
+                *) inferred_mgr="apptainer" ;;
+            esac
+            __copyet_detect_add_entry "lmod" "$lmod_mod" "$inferred_mgr"
+        done
+    fi
+
+    return 0
+}
+
+# --- "Forgot Creator/Platform" Adoption Heuristics ---
+
+__copyet_detect_match_path_to_lmod() {
+    local target_path="$1"
+    local pattern="$2"
+    local mod="" show_out=""
+
+    __COPYET_MATCHED_LMOD=""
+    __copyet_detect_lmod_matching "$pattern"
+    [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ] || return 1
+
+    # Fast path: check if target_path directly contains the Lmod module name/version path
+    for mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+        case "$target_path" in
+            *"/${mod}/"*|*"/${mod}")
+                __COPYET_MATCHED_LMOD="$mod"
+                return 0
+                ;;
+        esac
+    done
+
+    # Deeper check: inspect `module show <mod>` for matching root/PATH prefix
+    if __copyet_detect_lmod_available; then
+        for mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+            show_out="$(module show "$mod" 2>&1 || true)"
+            if [ -n "$show_out" ]; then
+                case "$show_out" in
+                    *"$target_path"*)
+                        __COPYET_MATCHED_LMOD="$mod"
+                        return 0
+                        ;;
+                esac
+            fi
+        done
+    fi
+
+    return 1
+}
+
+__copyet_detect_adopt_conda() {
+    local env_dir="$1"
+    local history_file="${env_dir}/conda-meta/history"
+    local line="" cmd_str="" cmd_exe="" cmd_base="" inferred_mgr="" inferred_root=""
+    local parent_dir="" grand_dir=""
+
+    __COPYET_ADOPT_TYPE="conda"
+    __COPYET_ADOPT_AMBIGUOUS=0
+
+    # 1. Parse first `# cmd:` line from conda-meta/history
+    if [ -r "$history_file" ]; then
+        while IFS= read -r line; do
+            line="${line%$'\r'}"
+            case "$line" in
+                "# cmd:"*)
+                    cmd_str="${line#\# cmd:}"
+                    cmd_str="${cmd_str#"${cmd_str%%[![:space:]]*}"}"
+                    cmd_exe="${cmd_str%%[[:space:]]*}"
+                    break
+                    ;;
+            esac
+        done < "$history_file"
+    fi
+
+    if [ -n "$cmd_exe" ]; then
+        cmd_base="${cmd_exe##*/}"
+        case "$cmd_base" in
+            *micromamba*) inferred_mgr="micromamba" ;;
+            *mamba*)      inferred_mgr="mamba" ;;
+            *conda*)      inferred_mgr="conda" ;;
+        esac
+
+        if [[ "$cmd_exe" == */* ]]; then
+            local exe_dir="${cmd_exe%/*}"
+            case "$exe_dir" in
+                */bin|*/condabin) inferred_root="${exe_dir%/*}" ;;
+                *) inferred_root="$exe_dir" ;;
+            esac
+        fi
+    fi
+
+    # 2. Check parent layout (<conda_root>/envs/<name>)
+    if [ -z "$inferred_root" ]; then
+        parent_dir="$(dirname -- "$env_dir")"
+        if [ "$(basename -- "$parent_dir")" = "envs" ]; then
+            grand_dir="$(dirname -- "$parent_dir")"
+            if [ -d "${grand_dir}/conda-meta" ] || [ -x "${grand_dir}/bin/conda" ] || [ -x "${grand_dir}/condabin/conda" ]; then
+                inferred_root="$grand_dir"
+            fi
+        fi
+    fi
+
+    [ -n "$inferred_mgr" ] || inferred_mgr="conda"
+
+    if [ -n "$inferred_root" ]; then
+        __COPYET_ADOPT_HINT="created with ${inferred_mgr} (${inferred_root})"
+    else
+        __COPYET_ADOPT_HINT="Conda environment (manager inferred: ${inferred_mgr}; origin root unknown)"
+    fi
+
+    # 3. Match inferred_root against Lmod, then existing local/system install
+    if [ -n "$inferred_root" ]; then
+        if __copyet_detect_match_path_to_lmod "$inferred_root" 'conda|anaconda|miniconda|miniforge|mamba'; then
+            __COPYET_ADOPT_PROVIDER="lmod"
+            __COPYET_ADOPT_SOURCE="$__COPYET_MATCHED_LMOD"
+            __COPYET_ADOPT_MANAGER="$inferred_mgr"
+            return 0
+        fi
+
+        if [ "$inferred_mgr" = "micromamba" ] && [ -x "$cmd_exe" ]; then
+            __COPYET_ADOPT_PROVIDER="$(__copyet_detect_classify_path "$cmd_exe")"
+            __COPYET_ADOPT_SOURCE="$cmd_exe"
+            __COPYET_ADOPT_MANAGER="micromamba"
+            return 0
+        fi
+
+        if [ -d "$inferred_root" ] && { \
+            [ -x "${inferred_root}/bin/${inferred_mgr}" ] \
+            || [ -x "${inferred_root}/condabin/${inferred_mgr}" ] \
+            || [ -r "${inferred_root}/etc/profile.d/${inferred_mgr}.sh" ]; }; then
+            __COPYET_ADOPT_PROVIDER="$(__copyet_detect_classify_path "$inferred_root")"
+            __COPYET_ADOPT_SOURCE="$inferred_root"
+            __COPYET_ADOPT_MANAGER="$inferred_mgr"
+            return 0
+        fi
+    fi
+
+    # 4. Fallback: original manager missing or ambiguous -> scan working providers
+    __COPYET_ADOPT_AMBIGUOUS=1
+    __copyet_detect_conda_providers
+    if [ "${#__COPYET_DET_PROVIDERS[@]}" -gt 0 ]; then
+        __COPYET_ADOPT_PROVIDER="${__COPYET_DET_PROVIDERS[0]}"
+        __COPYET_ADOPT_SOURCE="${__COPYET_DET_SOURCES[0]}"
+        __COPYET_ADOPT_MANAGER="${__COPYET_DET_MANAGERS[0]}"
+    else
+        __COPYET_ADOPT_PROVIDER="none"
+        __COPYET_ADOPT_SOURCE="none"
+        __COPYET_ADOPT_MANAGER="$inferred_mgr"
+    fi
+    return 0
+}
+
+__copyet_detect_adopt_venv() {
+    local env_dir="$1"
+    local cfg_file="${env_dir}/pyvenv.cfg"
+    local line="" key="" val="" py_home="" py_ver=""
+
+    __COPYET_ADOPT_TYPE="venv"
+    __COPYET_ADOPT_MANAGER="venv"
+    __COPYET_ADOPT_AMBIGUOUS=0
+
+    if [ -r "$cfg_file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            case "$line" in
+                *=*)
+                    key="${line%%=*}"
+                    val="${line#*=}"
+                    key="${key#"${key%%[![:space:]]*}"}"
+                    key="${key%"${key##*[![:space:]]}"}"
+                    val="${val#"${val%%[![:space:]]*}"}"
+                    val="${val%"${val##*[![:space:]]}"}"
+                    case "$key" in
+                        home)    py_home="$val" ;;
+                        version) py_ver="$val" ;;
+                    esac
+                    ;;
+            esac
+        done < "$cfg_file"
+    fi
+
+    if [ -n "$py_home" ]; then
+        __COPYET_ADOPT_HINT="Python ${py_ver:-unknown} venv (home = ${py_home})"
+
+        # Check Lmod first (handles shared /share/software/.../Python/3.x/bin paths)
+        if __copyet_detect_match_path_to_lmod "$py_home" '^python3?(/|$)'; then
+            __COPYET_ADOPT_PROVIDER="lmod"
+            __COPYET_ADOPT_SOURCE="$__COPYET_MATCHED_LMOD"
+            __COPYET_ADOPT_SUGGEST_LMOD="$__COPYET_MATCHED_LMOD"
+            return 0
+        fi
+
+        case "$py_home" in
+            /usr/bin|/usr/local/bin|/bin)
+                __COPYET_ADOPT_PROVIDER="system"
+                if [ -x "${py_home}/python3" ]; then
+                    __COPYET_ADOPT_SOURCE="${py_home}/python3"
+                else
+                    __COPYET_ADOPT_SOURCE="$py_home"
+                fi
+                return 0
+                ;;
+        esac
+
+        if [ -d "$py_home" ]; then
+            __COPYET_ADOPT_PROVIDER="$(__copyet_detect_classify_path "$py_home")"
+            if [ -x "${py_home}/python3" ]; then
+                __COPYET_ADOPT_SOURCE="${py_home}/python3"
+            else
+                __COPYET_ADOPT_SOURCE="$py_home"
+            fi
+            return 0
+        fi
+
+        # py_home no longer exists on disk -> ambiguous
+        __COPYET_ADOPT_AMBIGUOUS=1
+        __COPYET_ADOPT_HINT="Python ${py_ver:-unknown} venv (original home '${py_home}' not found)"
+    else
+        __COPYET_ADOPT_AMBIGUOUS=1
+        __COPYET_ADOPT_HINT="Python venv (missing pyvenv.cfg home)"
+    fi
+
+    __copyet_detect_python_providers
+    if [ "${#__COPYET_DET_PROVIDERS[@]}" -gt 0 ]; then
+        __COPYET_ADOPT_PROVIDER="${__COPYET_DET_PROVIDERS[0]}"
+        __COPYET_ADOPT_SOURCE="${__COPYET_DET_SOURCES[0]}"
+    else
+        __COPYET_ADOPT_PROVIDER="system"
+        __COPYET_ADOPT_SOURCE="/usr/bin/python3"
+    fi
+    return 0
+}
+
+__copyet_detect_is_sif_file() {
+    local f="$1"
+    local header=""
+
+    [ -f "$f" ] && [ -r "$f" ] || return 1
+
+    header="$(LC_ALL=C head -c 128 "$f" 2>/dev/null | tr -cd '[:print:]' || true)"
+    case "$header" in
+        *run-singularity*|*SINGULARITY*|*SIF_MAGIC*)
+            return 0
+            ;;
+    esac
+
+    case "${f,,}" in
+        *.sif|*.simg)
+            return 0
+            ;;
+    esac
+
+    if command -v apptainer >/dev/null 2>&1 && apptainer sif list "$f" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    return 1
+}
+
+__copyet_detect_adopt_apptainer() {
+    local target="$1"
+
+    __COPYET_ADOPT_TYPE="apptainer"
+    __COPYET_ADOPT_AMBIGUOUS=0
+    if [ -d "$target" ]; then
+        __COPYET_ADOPT_HINT="Apptainer/Singularity sandbox directory"
+    else
+        __COPYET_ADOPT_HINT="Apptainer/Singularity SIF image"
+    fi
+
+    __copyet_detect_container_providers
+    if [ "${#__COPYET_DET_PROVIDERS[@]}" -gt 0 ]; then
+        __COPYET_ADOPT_PROVIDER="${__COPYET_DET_PROVIDERS[0]}"
+        __COPYET_ADOPT_SOURCE="${__COPYET_DET_SOURCES[0]}"
+        __COPYET_ADOPT_MANAGER="${__COPYET_DET_MANAGERS[0]}"
+    else
+        __COPYET_ADOPT_AMBIGUOUS=1
+        __COPYET_ADOPT_PROVIDER="system"
+        __COPYET_ADOPT_SOURCE="apptainer"
+        __COPYET_ADOPT_MANAGER="apptainer"
+    fi
+    return 0
+}
+
+# Main adoption classifier. Populates __COPYET_ADOPT_* globals.
+# Returns 0 if classified, 1 if unknown/missing.
+__copyet_detect_adopt_target() {
+    local raw_target="$1"
+    local target="$raw_target"
+    local home_val="${HOME:-}"
+
+    __COPYET_ADOPT_TYPE="unknown"
+    __COPYET_ADOPT_PROVIDER=""
+    __COPYET_ADOPT_SOURCE=""
+    __COPYET_ADOPT_MANAGER=""
+    __COPYET_ADOPT_HINT=""
+    __COPYET_ADOPT_SUGGEST_LMOD=""
+    __COPYET_ADOPT_AMBIGUOUS=0
+    __COPYET_ADOPT_RESOLVED_PATH=""
+
+    if [ "$target" = "~" ]; then
+        target="$home_val"
+    elif [[ "$target" == "~/"* ]]; then
+        target="${home_val}/${target#\~/}"
+    fi
+
+    # Phase 2 hook: non-file image ref (repo:tag)
+    if [ ! -e "$target" ]; then
+        if [[ "$target" == *:* ]] && [[ "$target" != /* ]]; then
+            __COPYET_ADOPT_HINT="Non-file image reference '${target}' (Docker/Podman adoption is reserved for Phase 2)"
+            return 1
+        fi
+        __COPYET_ADOPT_HINT="Target path does not exist: ${target}"
+        return 1
+    fi
+
+    # Normalize absolute path cleanly
+    if [ -d "$target" ]; then
+        target="$(cd -L -- "$target" 2>/dev/null && pwd -L || printf '%s' "$target")"
+    else
+        local dir_part base_part
+        dir_part="$(cd -L -- "$(dirname -- "$target")" 2>/dev/null && pwd -L || dirname -- "$target")"
+        base_part="$(basename -- "$target")"
+        target="${dir_part}/${base_part}"
+    fi
+    __COPYET_ADOPT_RESOLVED_PATH="$target"
+
+    # 1. Conda environment
+    if [ -d "${target}/conda-meta" ]; then
+        __copyet_detect_adopt_conda "$target"
+        return 0
+    fi
+
+    # 2. Python Venv
+    if [ -f "${target}/pyvenv.cfg" ] || [ -r "${target}/bin/activate" ]; then
+        __copyet_detect_adopt_venv "$target"
+        return 0
+    fi
+
+    # 3. Apptainer/Singularity SIF file or sandbox directory
+    if __copyet_detect_is_sif_file "$target" \
+        || { [ -d "$target" ] && { [ -d "${target}/.singularity.d" ] || [ -f "${target}/singularity" ]; }; }; then
+        __copyet_detect_adopt_apptainer "$target"
+        return 0
+    fi
+
+    __COPYET_ADOPT_HINT="Could not identify '${target}' as a Conda env, Python venv, or Apptainer image"
+    return 1
+}

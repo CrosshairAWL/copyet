@@ -58,3 +58,43 @@ __copyet_runtime_venv_unload() {
     fi
     return 0
 }
+
+__copyet_runtime_venv_create() {
+    local provider="$1"
+    local source_ref="$2"
+    local env_path="$3"
+    local parent_dir=""
+
+    if [ -e "$env_path" ]; then
+        __copyet_ui_err "Target Python venv path already exists: '${env_path}'"
+        return 1
+    fi
+
+    parent_dir="$(dirname -- "$env_path")"
+    mkdir -p "$parent_dir" || {
+        __copyet_ui_err "Cannot create parent directory: '${parent_dir}'"
+        return 1
+    }
+
+    __copyet_runtime_venv_require_provider || return 1
+
+    # Run creation inside a subshell so temporary Lmod loads never pollute caller shell
+    (
+        if [ "$provider" = "lmod" ]; then
+            if declare -F module >/dev/null 2>&1 || command -v module >/dev/null 2>&1; then
+                module load "$source_ref" || return 1
+            else
+                __copyet_ui_err "Lmod 'module' command not found while loading '${source_ref}'."
+                return 1
+            fi
+        fi
+
+        local py_bin=""
+        if ! py_bin="$(__copyet_python_provider_resolve_bin "$provider" "$source_ref")"; then
+            __copyet_ui_err "Could not locate python3 executable for provider '${provider}' (${source_ref})."
+            return 1
+        fi
+
+        "$py_bin" -m venv "$env_path"
+    )
+}
