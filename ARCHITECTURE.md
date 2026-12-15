@@ -18,7 +18,7 @@
 ## 1. Identity & Coexistence
 
 - **CLI commands**: `copyet` (primary) and `pyet` (short alias; identical behavior and tab completion).
-- **Batch container runner**: `pyet-run` (exported shell function in non-interactive/Slurm batch sessions).
+- **Batch container runner**: `pyet-run` (Pure Bash executable in `bin/pyet-run`, added to `PATH` by `init/profile.sh`; works with direct calls, `srun`, `mpirun`, and non-Bash subprocesses).
 - **Env var namespace**: `COPYET_*` for config/runtime; `COPYET_ACTIVE_*` for active-session rollback state.
 - **Coexistence with legacy `ngupyl` (`pyl`)**: Fully isolated paths, commands, and env vars. Deactivating an existing Conda/venv relies only on standard `$CONDA_PREFIX` / `$VIRTUAL_ENV` checks.
 
@@ -30,9 +30,10 @@
 copyet/
 ├── VERSION                         # Single source of truth for copyet version (no .git dependency)
 ├── bin/
-│   └── copyet-install              # Local & global install / stage / activate / update / rollback / uninstall
+│   ├── copyet-install              # Local & global install / stage / activate / update / rollback / uninstall
+│   └── pyet-run                    # Batch container runner (`exec apptainer exec ...` from COPYET_ACTIVE_CONTAINER_*)
 ├── init/
-│   ├── profile.sh                  # Shell hook: defines copyet() & pyet(), export -f, completion
+│   ├── profile.sh                  # Shell hook: adds bin/ to PATH, defines copyet() & pyet(), export -f, completion
 │   └── completion.bash             # Tab completion for copyet & pyet
 ├── lib/
 │   ├── core/
@@ -121,7 +122,7 @@ Command: `sudo ./bin/copyet-install install --global --prefix /share/software/co
 ```
 
 - Installs a minimal, stable `/etc/profile.d/copyet.sh` shim sourcing `<prefix>/current/init/profile.sh`.
-- `init/profile.sh` guards on `[ -n "${BASH_VERSION:-}" ] || return 0`, emits zero stdout, exports `copyet`/`pyet` functions for non-login/Slurm shells, and registers tab completion only when interactive (`[[ $- == *i* ]]`).
+- `init/profile.sh` guards on `[ -n "${BASH_VERSION:-}" ] || return 0`, emits zero stdout, prepends `<prefix>/current/bin` to `PATH` (for `pyet-run`), exports `copyet`/`pyet` functions for standard non-login/Slurm shells (no non-standard `#SBATCH` flags required), and registers tab completion only when interactive (`[[ $- == *i* ]]`).
 - Cluster upgrades and rollbacks happen via an atomic `current` symlink flip on shared storage without rebuilding stateless compute-node images.
 
 ### Local Installation (Single OS User / Global Override)
@@ -147,7 +148,7 @@ Command: `./bin/copyet-install install --local`
 
 ## 4. Declarative `.copyet` Module Schema
 
-Versioned INI-style format parsed strictly as data (`lib/core/module_io.sh`). Repeatable keys under `[deps]` and `[flags]` append to arrays. Values under `[env]` are literal except for controlled expansion of `$HOME` and `$COPYET_ENV_PATH` (never `eval` or `$(...)`).
+Versioned INI-style format parsed strictly as data (`lib/core/module_io.sh`). Repeatable keys under `[deps]` and `[flags]` append to arrays; `[flags]` lines are split with a quote-aware Pure Bash tokenizer (supporting `'...'` / `"..."` for paths with spaces, never `eval` or `$(...)`). Values under `[env]` are literal except for controlled expansion of `$HOME` and `$COPYET_ENV_PATH`.
 
 ```ini
 # copyet module file
@@ -210,7 +211,7 @@ Inside any root in `COPYET_MODULEPATH`, both **Lmod-style versioned folders** an
 - **`pyet load pytorch`**: Checks `pytorch/default` symlink first; if absent, selects the highest **numeric-leading** version (`^[0-9]` via `sort -V`), falling back to non-numeric tags (e.g., `dev`, `nightly`) only if no numeric versions exist.
 - **`pyet load quicktest`**: Loads flat `quicktest.copyet`.
 - **No flat + folder collision**: A single module root cannot hold both `<name>.copyet` and `<name>/` simultaneously (`envcreate`/`envmanage` enforces this; use `envmanage rename <name> <name>/<ver>` to promote a flat module).
-- **Safe identifier rules**: `<name>` and `<version>` allow only `[a-zA-Z0-9._+-]`; reject `..`, leading `-`, and the reserved version name `default`.
+- **Safe identifier rules**: `<name>` and `<version>` allow only `[a-zA-Z0-9._+-]`; reject `..`, leading `-`, and the reserved version name `default`. Also reject built-in CLI subcommand names (`help`, `version`, `list`, `info`, `load`, `unload`, `exit`, `quit`, `active`, `act`, `use`, `unuse`, `doctor`, `ss`, `envcreate`, `envmanage`) as top-level `<name>` in `envcreate`/`envmanage` so `pyet <mod>` shorthand never collides (`pyet load <mod>` remains unambiguous for hand-crafted files).
 - Category directory names (`core/`, `ai-ml/`, etc.) are root paths in `COPYET_MODULEPATH`, **not** part of the module ID typed by the user.
 
 ### Default Directories (Configurable in `copyet.conf`)
@@ -238,7 +239,7 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 | `-v`, `--version`, `version` | Print version and active install root (local vs. global). |
 | `list [--tag <tag>]` | List modules per `COPYET_MODULEPATH` root (`header.txt` title), showing `<name>/<version>` (marking symlinked default `(D)`), color-coded by `type`, with optional `--tag` filtering against `[meta] tags`. |
 | `info <mod>` | Print module spec, deps, flags, and `[info]` across all matching tiers (`<name>` or `<name>/<version>`; read-only). |
-| `load <mod>` / `<mod>` | Unload active env, resolve `<name>` (via `default`/latest) or `<name>/<version>`, apply `[deps]` and `[env]`, activate runtime, apply login-node limiter if outside Slurm. Automatically rolls back partial state if any step fails. |
+| `load [--batch] <mod>` / `<mod>` | Unload any active (or submit-time inherited) `COPYET_ACTIVE_*` state, resolve `<name>` (via `default`/latest) or `<name>/<version>`, apply `[deps]` and `[env]`, activate runtime (`--batch` forces non-interactive container mode), apply login-node limiter if outside Slurm. Automatically rolls back partial state if any step fails. |
 | `unload` / `exit` / `quit` | Deactivate active runtime and **strictly revert only** the Lmod modules, `PATH` entries, `[env]` keys (restoring prior values), thread limiter, and `PS1` tracked in `COPYET_ACTIVE_*`. |
 | `active` / `act` | Show active `copyet` module, type, env path, and loaded deps. |
 | `use <dir>` / `unuse <dir>` | Add or remove a module root directory in `COPYET_MODULEPATH` for the current session (Lmod `module use` / `unuse` equivalent). |
@@ -277,9 +278,9 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 ### Apptainer Runtime (`lib/runtimes/apptainer.sh`)
 
 - **GPU auto-detection**: Detects NVIDIA (`nvidia-smi -L`, `SLURM_JOB_GPUS`, `CUDA_VISIBLE_DEVICES` → `--nv`) and AMD (`rocm-smi`, `/dev/kfd` → `--rocm`); warns on conflict with explicit `[flags]` and deduplicates flags.
-- **Non-clobbering binds & safe cleanup**: Append shim binds to any existing `APPTAINER_BIND` (restoring the prior value on exit) and remove temporary shim files via `trap` on `INT`/`TERM`/`RETURN`.
-- **Interactive (`[ -t 0 ]`)**: Prompts for optional extra flags, binds temporary in-container `copyet`/`pyet` exit shim (so `pyet exit|quit|unload` exits the container), runs `apptainer run`, and cleans up shims/vars on exit.
-- **Non-interactive / Slurm Batch (`! [ -t 0 ]`)**: Reads optional `COPYET_CONTAINER_FLAGS` from the submit script and exports `pyet-run` wrapping `apptainer exec <flags> <sif> "$@"`.
+- **Non-clobbering binds & trap-safe cleanup**: Append shim binds to any existing `APPTAINER_BIND` (restoring the prior value on exit). Save any caller `INT`/`TERM` traps via `trap -p` before installing temporary shim cleanup and restore them immediately upon return so caller shell traps are never clobbered.
+- **Interactive (`[[ $- == *i* && -t 0 ]]` without `--batch`)**: Prompts for optional extra flags, binds temporary in-container `copyet`/`pyet` exit shim (so `pyet exit|quit|unload` exits the container), runs `apptainer run`, and cleans up shims/vars/traps on exit.
+- **Non-interactive / Slurm Batch (`! [[ $- == *i* && -t 0 ]]` or `--batch`)**: Exports `COPYET_ACTIVE_CONTAINER_*` state (runtime binary, image path, resolved flags) so `bin/pyet-run` executes `exec apptainer exec <flags> <sif> "$@"` directly (supporting `pyet-run <cmd>`, `srun pyet-run <cmd>`, and `mpirun ... pyet-run <cmd>` with direct Slurm signal delivery and zero wrapper-flag collisions). Reads optional `COPYET_CONTAINER_FLAGS` (quote-aware tokenized without `eval`) and exits non-zero to `stderr` if invoked with no active container module or command.
 - **Stateless node / shared storage guardrails**: Configurable `COPYET_APPTAINER_TMPDIR`, `COPYET_APPTAINER_CACHEDIR`, `COPYET_DEFAULT_ENV_DIR`, and `COPYET_DEFAULT_IMAGE_DIR` in `copyet.conf` to avoid filling RAM-backed `tmpfs` `/tmp` on stateless compute nodes, plus an optional warning when building/pulling on login nodes.
 
 ### `envmanage` Safety Rules (`lib/commands/envmanage.sh`)
@@ -311,7 +312,7 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 | **M1 — Foundation & Installer** | Repo skeleton, `VERSION`, `init/profile.sh` (`copyet` & `pyet`), `lib/core/{dispatch,config,ui}.sh`, `help`, `version`, `bin/copyet-install` (`install`/`stage`/`activate`/`update`/`rollback`/`uninstall` for `--local` & `--global`), `tests/run_tests.sh`. |
 | **M2 — Module Format & Registry** | `lib/core/{module_io,registry}.sh`, `list`, `info`, `use`/`unuse` (`COPYET_MODULEPATH`), Lmod-style `<name>/<version>` + `default` symlink resolution + shadow warnings + category headers, `tests/test_module_io.sh`, `tests/test_registry.sh`. |
 | **M3 — Load/Unload (Conda & Venv)** | `lib/core/{state,limiter}.sh`, `lib/providers/{conda,python}_provider.sh`, `lib/runtimes/{conda,venv}.sh`, `load`, `unload`, `active`, strict rollback tests (`tests/test_load_unload.sh`). |
-| **M4 — Apptainer & Slurm Scanner** | `lib/providers/container_provider.sh`, `lib/runtimes/apptainer.sh` (GPU auto-detect, interactive shim, `pyet-run` batch mode), `lib/commands/ss.sh`, `tests/test_ss.sh`. |
+| **M4 — Apptainer & Slurm Scanner** | `lib/providers/container_provider.sh`, `lib/runtimes/apptainer.sh` (GPU auto-detect, trap-safe interactive shim, `--batch`), `bin/pyet-run`, `lib/commands/ss.sh`, `tests/test_ss.sh`. |
 | **M5 — `envcreate` & Auto-Detection** | `lib/providers/detect.sh` (Lmod/system/local scanning + forgotten creator/platform heuristics), `lib/commands/envcreate.sh` (create + adopt; interactive + CLI flags), `tests/test_detect.sh`. |
 | **M6 — `envmanage`, `doctor`, Completion & QA** | `lib/commands/envmanage.sh` (`rename`/`edit`/`delete`/`set-default` + symlink & shared-target safety checks), `lib/commands/doctor.sh`, `init/completion.bash`, `tests/test_envmanage.sh`, full `shellcheck` pass, `README.md`. |
 
