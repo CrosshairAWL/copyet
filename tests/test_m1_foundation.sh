@@ -140,11 +140,11 @@ test_cli_dispatch() {
     assert_contains "$err_out" "Unknown option: --bogus-flag" "unknown global flag reports clean error"
 
     set +e
-    err_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet list" 2>&1)"
+    err_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; source '$REPO_ROOT/lib/core/dispatch.sh'; __copyet_load_core_libs; __copyet_ui_init 0; __copyet_run_cmd_file nonexistent_cmd __copyet_cmd_none" 2>&1)"
     rc=$?
     set -e
-    assert_eq "$rc" "1" "unimplemented M2 command returns exit code 1 cleanly"
-    assert_contains "$err_out" "not available in this build" "unimplemented command prints clean message"
+    assert_eq "$rc" "1" "missing command handler returns exit code 1 cleanly"
+    assert_contains "$err_out" "not available in this build" "missing command handler prints clean message"
 
     # Caller with set -u active must not crash on init or CLI commands
     local nounset_out
