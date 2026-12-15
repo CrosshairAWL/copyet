@@ -1,0 +1,435 @@
+#!/usr/bin/env bash
+# M6 tests: envmanage (rename, set-default, edit, delete + symlink & shared-target safety),
+# doctor (system diagnostics, single module, --all audit), and init/completion.bash.
+
+set -euo pipefail
+
+REPO_ROOT="${COPYET_TEST_REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
+TMP_ROOT="$(mktemp -d)"
+trap 'rm -rf -- "$TMP_ROOT"' EXIT
+
+TESTS_PASSED=0
+TESTS_FAILED=0
+
+pass() {
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf '  [ok] %s\n' "$1"
+}
+
+fail() {
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf '  [FAIL] %s\n' "$1" >&2
+}
+
+assert_eq() {
+    local actual="$1"
+    local expected="$2"
+    local msg="$3"
+    if [ "$actual" = "$expected" ]; then
+        pass "$msg"
+    else
+        fail "$msg (expected: '$expected', actual: '$actual')"
+    fi
+}
+
+assert_contains() {
+    local haystack="$1"
+    local needle="$2"
+    local msg="$3"
+    case "$haystack" in
+        *"$needle"*) pass "$msg" ;;
+        *) fail "$msg (missing '$needle')" ;;
+    esac
+}
+
+assert_not_contains() {
+    local haystack="$1"
+    local needle="$2"
+    local msg="$3"
+    case "$haystack" in
+        *"$needle"*) fail "$msg (unexpected '$needle')" ;;
+        *) pass "$msg" ;;
+    esac
+}
+
+# --- Fixtures ---
+
+FIX_HOME="$TMP_ROOT/home"
+USER_MODS="$FIX_HOME/.local/share/copyet/modules"
+ENVS_DIR="$TMP_ROOT/envs"
+IMGS_DIR="$TMP_ROOT/imgs"
+MOCK_BIN="$TMP_ROOT/mock_bin"
+mkdir -p "$USER_MODS" "$ENVS_DIR" "$IMGS_DIR" "$MOCK_BIN"
+
+# Mock conda binary supporting `conda rename -p <old> <new>`
+cat > "$MOCK_BIN/conda" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "rename" ] && [ "${2:-}" = "-p" ] && [ -n "${3:-}" ] && [ -n "${4:-}" ]; then
+    mv -- "$3" "$4"
+    exit 0
+fi
+exit 0
+EOF
+chmod +x "$MOCK_BIN/conda"
+
+# Mock Lmod
+LMOD_MOCK="$TMP_ROOT/lmod_mock.sh"
+cat > "$LMOD_MOCK" <<'EOF'
+module() {
+    if [ "${1:-}" = "-t" ] && [ "${2:-}" = "avail" ]; then
+        printf 'CUDA/12.4.0\nAnaconda3/2025.06-1\n' >&2
+        return 0
+    fi
+    return 0
+}
+EOF
+
+# Create realistic targets
+VENV_1="$ENVS_DIR/myml"
+mkdir -p "$VENV_1/bin"
+printf '# activate\n' > "$VENV_1/bin/activate"
+
+CONDA_1="$ENVS_DIR/pt24"
+mkdir -p "$CONDA_1/conda-meta"
+
+SIF_1="$IMGS_DIR/blast_2.15.sif"
+printf '#!/usr/bin/env run-singularity\nSIF_MAGIC\n' > "$SIF_1"
+
+# Create modules: flat myml, versioned pytorch/2.3 & pytorch/2.4 (default), apptainer bio/blast-2.15 + shared ref
+cat > "$USER_MODS/myml.copyet" <<EOF
+[meta]
+schema = 1
+type = venv
+tags = ml, cpu
+
+[runtime]
+provider = system
+source = /usr/bin/python3
+manager = venv
+env_path = ${VENV_1}
+
+[info]
+Flat ML venv.
+EOF
+
+mkdir -p "$USER_MODS/pytorch"
+cat > "$USER_MODS/pytorch/2.3.copyet" <<EOF
+[meta]
+schema = 1
+type = conda
+tags = ml
+
+[runtime]
+provider = local
+source = ${MOCK_BIN}/conda
+manager = conda
+env_path = ${CONDA_1}
+
+[deps]
+lmod = CUDA/12.4.0
+
+[info]
+PyTorch 2.3.
+EOF
+
+cat > "$USER_MODS/pytorch/2.4.copyet" <<EOF
+[meta]
+schema = 1
+type = conda
+tags = ml, gpu
+
+[runtime]
+provider = local
+source = ${MOCK_BIN}/conda
+manager = conda
+env_path = ${CONDA_1}
+
+[deps]
+lmod = CUDA/12.4.0
+
+[info]
+PyTorch 2.4.
+EOF
+ln -s "2.4.copyet" "$USER_MODS/pytorch/default"
+
+mkdir -p "$USER_MODS/bio"
+cat > "$USER_MODS/bio/blast-2.15.copyet" <<EOF
+[meta]
+schema = 1
+type = apptainer
+tags = bio
+
+[runtime]
+provider = system
+source = /usr/bin/env
+manager = apptainer
+env_path = ${SIF_1}
+EOF
+
+cat > "$USER_MODS/bio/blast-alias.copyet" <<EOF
+[meta]
+schema = 1
+type = apptainer
+tags = bio
+
+[runtime]
+provider = system
+source = /usr/bin/env
+manager = apptainer
+env_path = ${SIF_1}
+EOF
+
+# --- 1. set-default & rename (promotion, default update, Venv refuse, Apptainer/Conda target rename) ---
+
+test_envmanage_rename_and_default() {
+    local out err
+
+    # Promote flat myml -> myml/v1 with --rename-target (Venv MUST refuse moving dir!)
+    out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage rename myml myml/v1 --rename-target
+    " 2>"$TMP_ROOT/r_venv.err")"
+    err="$(cat "$TMP_ROOT/r_venv.err")"
+    [ -f "$USER_MODS/myml/v1.copyet" ] && [ ! -e "$USER_MODS/myml.copyet" ] \
+        && pass "flat module promoted to versioned myml/v1 cleanly" || fail "flat->versioned promotion failed"
+    [ -d "$VENV_1" ] && pass "Venv target directory was NOT moved" || fail "Venv dir moved unexpectedly"
+    assert_contains "$err" "Refusing to move Python venv directory" "warns clearly when refusing Venv target move"
+
+    # Rename versioned default pytorch/2.4 -> pytorch/2.4-cu124 (default symlink must auto-update!)
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage rename pytorch/2.4 pytorch/2.4-cu124 >/dev/null
+    "
+    assert_eq "$(readlink "$USER_MODS/pytorch/default")" "2.4-cu124.copyet" "rename auto-updates default symlink to new version"
+
+    # set-default switches default to pytorch/2.3
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage set-default pytorch/2.3 >/dev/null
+    "
+    assert_eq "$(readlink "$USER_MODS/pytorch/default")" "2.3.copyet" "set-default flips default symlink to 2.3.copyet"
+
+    # Rename reserved subcommand rejected
+    local rc=0
+    set +e
+    HOME="$FIX_HOME" bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet --no-color envmanage rename myml/v1 list" >/dev/null 2>&1
+    rc=$?
+    set -e
+    assert_eq "$rc" "2" "rename rejects reserved CLI subcommand name 'list'"
+
+    # Apptainer --rename-target moves .sif, updates env_path, AND warns about shared reference bio/blast-alias
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target >/dev/null
+    " 2>"$TMP_ROOT/r_sif.err"
+    assert_contains "$(cat "$TMP_ROOT/r_sif.err")" "also reference" "warns about shared target before renaming .sif"
+    [ -f "$IMGS_DIR/bio_blast-2.15.0.sif" ] && [ ! -e "$SIF_1" ] \
+        && pass "Apptainer --rename-target moved .sif file" || fail "Apptainer .sif move failed"
+    assert_contains "$(cat "$USER_MODS/bio/blast-2.15.0.copyet")" "env_path = ${IMGS_DIR}/bio_blast-2.15.0.sif" "updated env_path in renamed Apptainer .copyet"
+
+    # Conda --rename-target -y warns and invokes conda rename
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage rename pytorch/2.4-cu124 pytorch/2.4-final --rename-target -y >/dev/null
+    " 2>"$TMP_ROOT/r_conda.err"
+    assert_contains "$(cat "$TMP_ROOT/r_conda.err")" "2x disk" "Conda --rename-target prints explicit slow/2x disk warning"
+    [ -d "$ENVS_DIR/pytorch_2.4-final/conda-meta" ] && pass "Conda --rename-target moved env via conda rename" || fail "Conda target rename failed"
+    assert_contains "$(cat "$USER_MODS/pytorch/2.4-final.copyet")" "env_path = ${ENVS_DIR}/pytorch_2.4-final" "updated env_path in renamed Conda .copyet"
+}
+
+# --- 2. edit (CLI flags + $EDITOR validation safety) ---
+
+test_envmanage_edit() {
+    # CLI field edits
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage edit myml/v1 \
+            --tags 'ml, cpu, updated' \
+            --info 'Updated description.' \
+            --add-lmod 'CUDA/12.4.0' \
+            --add-env 'FOO=bar' >/dev/null
+    "
+    local edited_txt
+    edited_txt="$(cat "$USER_MODS/myml/v1.copyet")"
+    assert_contains "$edited_txt" "tags = ml, cpu, updated" "edit --tags updates tags"
+    assert_contains "$edited_txt" "Updated description." "edit --info updates [info]"
+    assert_contains "$edited_txt" "lmod = CUDA/12.4.0" "edit --add-lmod adds Lmod dep"
+    assert_contains "$edited_txt" "FOO = bar" "edit --add-env adds [env] entry"
+
+    # --editor with bad schema must reject and preserve original file
+    local bad_editor="$TMP_ROOT/bad_editor.sh"
+    cat > "$bad_editor" <<'EOF'
+#!/usr/bin/env bash
+sed -i 's/schema = 1/schema = 99/' "$1"
+EOF
+    chmod +x "$bad_editor"
+
+    local rc=0
+    set +e
+    HOME="$FIX_HOME" EDITOR="$bad_editor" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage edit myml/v1 --editor
+    " >/dev/null 2>&1
+    rc=$?
+    set -e
+    assert_eq "$rc" "1" "edit --editor rejects invalid post-edit schema"
+    assert_contains "$(cat "$USER_MODS/myml/v1.copyet")" "schema = 1" "rejected edit --editor leaves live module intact"
+}
+
+# --- 3. delete (module-only, --delete-target, shared warn, dangling default & empty dir cleanup) ---
+
+test_envmanage_delete() {
+    # Delete myml/v1 module-only -> keeps VENV_1 and removes empty myml/ folder
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage delete myml/v1 --module-only -y >/dev/null
+    "
+    [ ! -e "$USER_MODS/myml" ] && pass "delete removes empty <name>/ folder" || fail "left empty myml/ folder"
+    [ -d "$VENV_1" ] && pass "delete --module-only preserves underlying venv" || fail "deleted venv unexpectedly"
+
+    # Delete pytorch/2.3 (which is currently default!) -> dangling default symlink must be cleaned up
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage delete pytorch/2.3 --module-only -y >/dev/null
+    "
+    [ ! -L "$USER_MODS/pytorch/default" ] && pass "delete removes dangling default symlink" || fail "left dangling default symlink"
+
+    # Delete pytorch/2.4-final --delete-target -y -> removes module, empty pytorch/ dir, AND Conda env
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color envmanage delete pytorch/2.4-final --delete-target -y >/dev/null
+    "
+    [ ! -e "$USER_MODS/pytorch" ] && pass "delete removes empty pytorch/ dir after last version removed" || fail "pytorch/ dir remained"
+    [ ! -e "$ENVS_DIR/pytorch_2.4-final" ] && pass "delete --delete-target removes underlying Conda env" || fail "Conda env remained"
+}
+
+# --- 4. doctor (system report, single module, --all audit) ---
+
+test_doctor() {
+    local doc_mods="$TMP_ROOT/doc_mods"
+    local good_venv="$TMP_ROOT/doc_good_venv"
+    mkdir -p "$doc_mods/good" "$doc_mods/bad" "$good_venv/bin"
+    printf '# activate\n' > "$good_venv/bin/activate"
+
+    cat > "$doc_mods/good/1.0.copyet" <<EOF
+[meta]
+schema = 1
+type = venv
+
+[runtime]
+provider = system
+source = /usr/bin/env
+manager = venv
+env_path = ${good_venv}
+
+[deps]
+lmod = CUDA/12.4.0
+EOF
+
+    cat > "$doc_mods/bad/1.0.copyet" <<EOF
+[meta]
+schema = 1
+type = conda
+
+[runtime]
+provider = lmod
+source = MissingAnaconda/9.9
+manager = conda
+env_path = /nonexistent/conda/path
+
+[deps]
+lmod = MissingCUDA/99.0
+EOF
+    ln -s "gone.copyet" "$doc_mods/bad/default"
+
+    # Bare doctor
+    local sys_out
+    sys_out="$(HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
+        bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor")"
+    assert_contains "$sys_out" "copyet doctor — System & Environment Diagnostics" "doctor prints diagnostics header"
+    assert_contains "$sys_out" "Version       : 0.1.0-dev" "doctor reports VERSION"
+    assert_contains "$sys_out" "Detected Providers" "doctor reports detected providers"
+
+    # Healthy single module -> exit 0
+    HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
+        bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor good/1.0 >/dev/null" \
+        && pass "doctor good/1.0 returns 0 for valid module" || fail "doctor failed on healthy module"
+
+    # Broken single module -> exit 1 with clear diagnostics
+    local bad_out rc=0
+    set +e
+    bad_out="$(HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
+        bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor bad/1.0" 2>&1)"
+    rc=$?
+    set -e
+    assert_eq "$rc" "1" "doctor bad/1.0 returns 1 on broken module"
+    assert_contains "$bad_out" "env_path not found" "doctor flags missing env_path"
+    assert_contains "$bad_out" "Lmod provider module not found" "doctor flags missing Lmod provider"
+    assert_contains "$bad_out" "Lmod dependency not found" "doctor flags missing Lmod dep"
+
+    # doctor --all flags dangling default symlink and returns 1
+    local all_out
+    set +e
+    all_out="$(HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
+        bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor --all" 2>&1)"
+    rc=$?
+    set -e
+    assert_eq "$rc" "1" "doctor --all returns 1 when broken modules exist"
+    assert_contains "$all_out" "Dangling or invalid default symlink" "doctor --all flags dangling default symlink"
+    assert_contains "$all_out" "2 module(s) checked" "doctor --all prints summary count"
+}
+
+# --- 5. Tab completion (init/completion.bash) ---
+
+test_tab_completion() {
+    local out
+    out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        set -u
+        source '$REPO_ROOT/init/profile.sh'
+        source '$REPO_ROOT/init/completion.bash'
+        complete -p copyet
+        complete -p pyet
+
+        # Complete subcommand at position 1
+        COMP_WORDS=(pyet env)
+        COMP_CWORD=1
+        __copyet_complete
+        echo \"POS1=\${COMPREPLY[*]}\"
+
+        # Complete module names after 'load'
+        COMP_WORDS=(pyet load b)
+        COMP_CWORD=2
+        __copyet_complete
+        echo \"LOAD=\${COMPREPLY[*]}\"
+
+        # Complete tags after 'list --tag'
+        COMP_WORDS=(pyet list --tag b)
+        COMP_CWORD=3
+        __copyet_complete
+        echo \"TAG=\${COMPREPLY[*]}\"
+
+        # Complete envmanage sub-actions
+        COMP_WORDS=(pyet envmanage s)
+        COMP_CWORD=2
+        __copyet_complete
+        echo \"EM=\${COMPREPLY[*]}\"
+    ")"
+
+    assert_contains "$out" "complete -F __copyet_complete copyet" "completion registered for copyet"
+    assert_contains "$out" "complete -F __copyet_complete pyet" "completion registered for pyet"
+    assert_contains "$out" "POS1=envcreate envmanage" "completes subcommands under caller set -u"
+    assert_contains "$out" "bio/blast-2.15.0" "completes versioned module IDs after 'pyet load'"
+    assert_contains "$out" "TAG=bio" "completes module tags after 'pyet list --tag'"
+    assert_contains "$out" "EM=set-default" "completes envmanage sub-actions"
+}
+
+# --- Run All ---
+
+test_envmanage_rename_and_default
+test_envmanage_edit
+test_envmanage_delete
+test_doctor
+test_tab_completion
+
+printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
+[ "$TESTS_FAILED" -eq 0 ]
