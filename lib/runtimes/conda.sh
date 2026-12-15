@@ -1,0 +1,77 @@
+# shellcheck shell=bash
+# Conda / Mamba / Micromamba runtime lifecycle (validate, load, unload).
+# Sourced into caller shell: never use set -e/-u/pipefail or exit.
+
+__copyet_runtime_conda_require_provider() {
+    local root="${COPYET_ROOT:-}"
+    if ! declare -F __copyet_conda_provider_prepare >/dev/null 2>&1; then
+        if [ ! -r "$root/lib/providers/conda_provider.sh" ]; then
+            __copyet_ui_err "Missing Conda provider library: $root/lib/providers/conda_provider.sh"
+            return 1
+        fi
+        # shellcheck source=/dev/null
+        source "$root/lib/providers/conda_provider.sh" || return 1
+    fi
+    return 0
+}
+
+__copyet_runtime_conda_validate() {
+    local env_path="$1"
+
+    if [ -z "$env_path" ] || [ ! -d "$env_path" ]; then
+        __copyet_ui_err "Conda environment directory not found: '${env_path}'"
+        return 1
+    fi
+    if [ ! -d "${env_path}/conda-meta" ]; then
+        __copyet_ui_err "Directory does not appear to be a valid Conda environment (missing conda-meta/): '${env_path}'"
+        return 1
+    fi
+    return 0
+}
+
+__copyet_runtime_conda_load() {
+    local provider="$1"
+    local source_ref="$2"
+    local manager="$3"
+    local env_path="$4"
+
+    __copyet_runtime_conda_validate "$env_path" || return 1
+    __copyet_runtime_conda_require_provider || return 1
+    __copyet_conda_provider_prepare "$provider" "$source_ref" "$manager" || return 1
+
+    if ! "$manager" activate "$env_path"; then
+        __copyet_ui_err "Failed to activate Conda environment '${env_path}' via '${manager}'."
+        return 1
+    fi
+
+    return 0
+}
+
+__copyet_runtime_conda_unload() {
+    local manager="${1:-conda}"
+    local guard=0
+    local prev_prefix=""
+
+    while [ -n "${CONDA_PREFIX:-}" ] && [ "$guard" -lt 10 ]; do
+        guard=$((guard + 1))
+        prev_prefix="$CONDA_PREFIX"
+
+        if [ -n "$manager" ] && declare -F "$manager" >/dev/null 2>&1; then
+            "$manager" deactivate >/dev/null 2>&1 || true
+        elif declare -F conda >/dev/null 2>&1; then
+            conda deactivate >/dev/null 2>&1 || true
+        elif declare -F mamba >/dev/null 2>&1; then
+            mamba deactivate >/dev/null 2>&1 || true
+        elif declare -F micromamba >/dev/null 2>&1; then
+            micromamba deactivate >/dev/null 2>&1 || true
+        else
+            break
+        fi
+
+        if [ "${CONDA_PREFIX:-}" = "$prev_prefix" ]; then
+            break
+        fi
+    done
+
+    return 0
+}

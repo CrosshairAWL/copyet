@@ -48,6 +48,29 @@ __copyet_require_registry() {
     return 0
 }
 
+__copyet_require_state() {
+    local root="${COPYET_ROOT:-}"
+
+    if [ "${__COPYET_STATE_LOADED_ROOT:-}" = "$root" ] \
+        && declare -F __copyet_state_begin >/dev/null 2>&1 \
+        && declare -F __copyet_limiter_apply >/dev/null 2>&1; then
+        return 0
+    fi
+
+    if [ ! -r "$root/lib/core/state.sh" ] || [ ! -r "$root/lib/core/limiter.sh" ]; then
+        __copyet_ui_err "Missing state/limiter libraries under $root/lib/core"
+        return 1
+    fi
+
+    # shellcheck source=/dev/null
+    source "$root/lib/core/state.sh" || return 1
+    # shellcheck source=/dev/null
+    source "$root/lib/core/limiter.sh" || return 1
+
+    __COPYET_STATE_LOADED_ROOT="$root"
+    return 0
+}
+
 __copyet_read_version() {
     local ver_file="${COPYET_ROOT:-}/VERSION"
     local ver=""

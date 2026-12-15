@@ -1,0 +1,60 @@
+# shellcheck shell=bash
+# Python Venv runtime lifecycle (validate, load, unload).
+# Sourced into caller shell: never use set -e/-u/pipefail or exit.
+
+__copyet_runtime_venv_require_provider() {
+    local root="${COPYET_ROOT:-}"
+    if ! declare -F __copyet_python_provider_prepare >/dev/null 2>&1; then
+        if [ ! -r "$root/lib/providers/python_provider.sh" ]; then
+            __copyet_ui_err "Missing Python provider library: $root/lib/providers/python_provider.sh"
+            return 1
+        fi
+        # shellcheck source=/dev/null
+        source "$root/lib/providers/python_provider.sh" || return 1
+    fi
+    return 0
+}
+
+__copyet_runtime_venv_validate() {
+    local env_path="$1"
+
+    if [ -z "$env_path" ] || [ ! -d "$env_path" ]; then
+        __copyet_ui_err "Python venv directory not found: '${env_path}'"
+        return 1
+    fi
+    if [ ! -r "${env_path}/bin/activate" ]; then
+        __copyet_ui_err "Directory does not appear to be a valid Python venv (missing bin/activate): '${env_path}'"
+        return 1
+    fi
+    return 0
+}
+
+__copyet_runtime_venv_load() {
+    local provider="$1"
+    local source_ref="$2"
+    local env_path="$3"
+
+    __copyet_runtime_venv_validate "$env_path" || return 1
+    __copyet_runtime_venv_require_provider || return 1
+    __copyet_python_provider_prepare "$provider" "$source_ref" || return 1
+
+    # shellcheck source=/dev/null
+    if ! source "${env_path}/bin/activate"; then
+        __copyet_ui_err "Failed to source venv activation script: '${env_path}/bin/activate'"
+        return 1
+    fi
+
+    if [ -z "${VIRTUAL_ENV:-}" ]; then
+        __copyet_ui_err "Venv activation did not set VIRTUAL_ENV: '${env_path}'"
+        return 1
+    fi
+
+    return 0
+}
+
+__copyet_runtime_venv_unload() {
+    if declare -F deactivate >/dev/null 2>&1; then
+        deactivate >/dev/null 2>&1 || true
+    fi
+    return 0
+}
