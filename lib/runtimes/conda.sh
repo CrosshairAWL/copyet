@@ -84,7 +84,7 @@ __copyet_runtime_conda_create() {
     local py_ver="${5:-}"
     local override_channels="${6:-0}"
     local extra_channels=()
-    local parent_dir="" ch=""
+    local parent_dir="" ch="" err_log="" rc=0 tos_err=0
 
     if [ "$#" -gt 6 ]; then
         shift 6
@@ -103,6 +103,8 @@ __copyet_runtime_conda_create() {
     }
 
     __copyet_runtime_conda_require_provider || return 1
+
+    err_log="$(mktemp "${TMPDIR:-/tmp}/copyet-conda-err.XXXXXX" 2>/dev/null || true)"
 
     # Run build inside a subshell so temporary Lmod/hook loads never pollute caller shell
     (
@@ -130,9 +132,63 @@ __copyet_runtime_conda_create() {
             done
         fi
         if [ -n "$py_ver" ]; then
-            args+=("python=${py_ver}")
+            case "${py_ver,,}" in
+                latest) args+=("python") ;;
+                none)   ;;
+                *)      args+=("python=${py_ver}") ;;
+            esac
         fi
 
-        "$__COPYET_CONDA_BIN" "${args[@]}"
+        if [ -n "$err_log" ]; then
+            "$__COPYET_CONDA_BIN" "${args[@]}" 2>"$err_log"
+        else
+            "$__COPYET_CONDA_BIN" "${args[@]}"
+        fi
+    ) || rc=$?
+
+    if [ -n "$err_log" ]; then
+        if [ -s "$err_log" ]; then
+            cat "$err_log" >&2
+            if [ "$rc" -ne 0 ] && grep -q 'CondaToSNonInteractiveError' "$err_log" 2>/dev/null; then
+                tos_err=1
+            fi
+        fi
+        rm -f -- "$err_log"
+    fi
+
+    if [ "$tos_err" -eq 1 ]; then
+        # Clean up any partial empty target directory before possible retry
+        rmdir "$env_path" 2>/dev/null || true
+        return 42
+    fi
+
+    return "$rc"
+}
+
+# Accepts Anaconda default-channel Terms of Service ONLY after explicit user consent.
+__copyet_runtime_conda_accept_tos() {
+    local provider="$1"
+    local source_ref="$2"
+    local manager="$3"
+
+    __copyet_runtime_conda_require_provider || return 1
+
+    (
+        if [ "$provider" = "lmod" ]; then
+            if declare -F module >/dev/null 2>&1 || command -v module >/dev/null 2>&1; then
+                module load "$source_ref" || return 1
+            else
+                __copyet_ui_err "Lmod 'module' command not found while loading '${source_ref}'."
+                return 1
+            fi
+        fi
+
+        if ! __copyet_conda_provider_locate "$provider" "$source_ref" "$manager" || [ -z "${__COPYET_CONDA_BIN:-}" ]; then
+            __copyet_ui_err "Could not locate executable '${manager}' for provider '${provider}' (${source_ref})."
+            return 1
+        fi
+
+        "$__COPYET_CONDA_BIN" tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main || return 1
+        "$__COPYET_CONDA_BIN" tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r || return 1
     )
 }

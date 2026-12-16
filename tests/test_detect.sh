@@ -54,6 +54,10 @@ cat > "$FIX_HOME/miniforge3/bin/mamba" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "create" ]; then
     orig_args="$*"
+    if [ "${MOCK_FORCE_TOS_ERR:-0}" = "1" ] && [[ "$orig_args" != *"--override-channels"* ]]; then
+        printf 'CondaToSNonInteractiveError: Terms of Service have not been accepted\n' >&2
+        exit 1
+    fi
     target=""
     while [ "$#" -gt 0 ]; do
         if [ "$1" = "-p" ]; then target="$2"; shift 2; continue; fi
@@ -280,12 +284,12 @@ test_envcreate_cli() {
 
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet" "envcreate created versioned Conda module"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/pytorch/default")" "2.4-cuda12.4.copyet" "envcreate --set-default created default symlink"
-    if [ -d "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta" ]; then
-        pass "envcreate built Conda env in default COPYET_DEFAULT_ENV_DIR"
+    if [ -d "${FIX_HOME}/.conda/envs/pytorch_2.4-cuda12.4/conda-meta" ]; then
+        pass "envcreate built Conda env in default COPYET_DEFAULT_CONDA_ENV_DIR (~/.conda/envs)"
     else
-        fail "missing created Conda env"
+        fail "missing created Conda env in ~/.conda/envs"
     fi
-    assert_contains "$(cat "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta/history")" "--override-channels -c conda-forge" "envcreate forwards --override-channels and --channel to conda create"
+    assert_contains "$(cat "${FIX_HOME}/.conda/envs/pytorch_2.4-cuda12.4/conda-meta/history")" "--override-channels -c conda-forge" "envcreate forwards --override-channels and --channel to conda create"
     assert_contains "$out" "Lmod deps     : CUDA/12.4.0" "generated .copyet parses cleanly in pyet info"
     if [ -f "${FIX_HOME}/copyet-envs/tools_postproc/pyvenv.cfg" ]; then
         pass "envcreate built Python venv in default dir"
@@ -309,21 +313,55 @@ test_envcreate_cli() {
     assert_contains "$out" "OVR_RC=1" "envcreate refuses overwrite without --force"
 }
 
-# --- 4. Interactive adopt wizard ---
+# --- 4. Interactive wizard (Option A: domain -> action, conda defaults, ToS recovery) ---
 
 test_envcreate_interactive_wizard() {
     local out
+    # Python domain (1) -> Adopt existing Python env (3)
     out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n%s\ny\nexp/01\nml, cpu\nn\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
+            printf '1\n3\n%s\ny\nexp/01\nml, cpu\nn\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
         ")"
 
+    assert_contains "$out" "Select environment domain:" "wizard starts with Option A domain selection"
     assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
     assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
+
+    # Python domain (1) -> Create Conda (1) -> provider 1 -> default Python (latest) -> default channel (conda-forge)
+    local cout
+    cout="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '1\n1\n1\n\n\nwizconda/1.0\n\nml\nn\nWizard conda env\ny\n' | pyet --no-color envcreate
+        ")"
+    assert_contains "$cout" "Match Python version to the packages you plan to install" "wizard shows Python version compatibility tip"
+    assert_contains "$cout" "Target path [Enter for ~/.conda/envs/wizconda_1.0]:" "wizard previews ~/.conda/envs default path"
+    if [ -d "${FIX_HOME}/.conda/envs/wizconda_1.0/conda-meta" ]; then
+        pass "wizard created Conda env in ~/.conda/envs"
+    else
+        fail "wizard missing Conda env in ~/.conda/envs"
+    fi
+    assert_contains "$(cat "${FIX_HOME}/.conda/envs/wizconda_1.0/conda-meta/history")" "--override-channels -c conda-forge python" "wizard defaults to conda-forge and latest python"
+
+    # Interactive ToS recovery: pick provider defaults (2) -> triggers CondaToSNonInteractiveError -> choose (1) retry with conda-forge
+    local tout
+    tout="$(HOME="$FIX_HOME" MOCK_FORCE_TOS_ERR=1 PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n\n\nn\n\nn\n1\n' | pyet --no-color envcreate
+        " 2>&1)"
+    assert_contains "$tout" "Retry with conda-forge" "wizard detects CondaToSNonInteractiveError and offers recovery"
+    if [ -d "${FIX_HOME}/.conda/envs/wiztos_1.0/conda-meta" ]; then
+        pass "ToS recovery retried cleanly with conda-forge and created env"
+    else
+        fail "ToS recovery failed to create env"
+    fi
 }
 
 # --- Run All ---

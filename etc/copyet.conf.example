@@ -30,8 +30,11 @@
 # COPYET_DEFAULT_GLOBAL_CATEGORY="core"
 
 # --- Default Environment & Container Storage ---
+# COPYET_DEFAULT_CONDA_ENV_DIR="$HOME/.conda/envs"
 # COPYET_DEFAULT_ENV_DIR="$HOME/copyet-envs"
 # COPYET_DEFAULT_IMAGE_DIR="$HOME/copyet-images"
+# Default Python version for interactive Conda creation ("latest" or e.g. "3.12")
+# COPYET_DEFAULT_PYTHON="latest"
 
 # --- Apptainer / Singularity Guardrails ---
 # Override temp/cache paths to avoid filling RAM-backed tmpfs /tmp on stateless nodes

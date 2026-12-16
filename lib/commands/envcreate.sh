@@ -13,7 +13,7 @@ Options:
   --type conda|venv|apptainer Runtime type (auto-detected in adopt mode)
   --name <name[/ver]>         Module ID (flat or Lmod-style <name>/<version>)
   --path <dir|file>           Target env dir / .sif path (optional in create mode)
-  --python <ver>              Python version for Conda env creation (e.g., 3.11)
+  --python <ver>              Python version for Conda (e.g., 3.11, 3.12, latest, none)
   --channel <ch>              Repeatable Conda channel (e.g., conda-forge)
   --override-channels         Ignore default Conda channels (use with --channel)
   --uri <uri>                 Container URI for Apptainer pull (e.g., docker://...)
@@ -60,6 +60,7 @@ __copyet_envcreate_pick_provider_interactive() {
     esac
 
     if [ "${#__COPYET_DET_PROVIDERS[@]}" -eq 0 ]; then
+        printf '\n'
         __copyet_ui_warn "No ${mod_type} providers auto-detected. Enter manually:"
         printf '| Provider (lmod|system|local|none): '
         IFS= read -r __COPYET_EC_PROV || return 1
@@ -70,6 +71,7 @@ __copyet_envcreate_pick_provider_interactive() {
         return 0
     fi
 
+    printf '\n'
     __copyet_ui_header "Detected ${mod_type} providers:"
     for idx in "${!__COPYET_DET_PROVIDERS[@]}"; do
         __copyet_ui_info "($((idx + 1))) ${__COPYET_DET_LABELS[$idx]}"
@@ -121,6 +123,35 @@ __copyet_envcreate_default_provider() {
     __COPYET_EC_SRC="${__COPYET_DET_SOURCES[0]}"
     __COPYET_EC_MGR="${__COPYET_DET_MANAGERS[0]}"
     return 0
+}
+
+__copyet_envcreate_default_target_path() {
+    local mod_type="$1"
+    local mod_name="$2"
+    local is_global="$3"
+    local global_base="${4:-}"
+    local slug="${mod_name//\//_}"
+
+    if [ "$is_global" -eq 1 ] && [ -n "$global_base" ]; then
+        if [ "$mod_type" = "apptainer" ]; then
+            printf '%s/images/%s.sif' "$global_base" "$slug"
+        else
+            printf '%s/envs/%s' "$global_base" "$slug"
+        fi
+        return 0
+    fi
+
+    case "$mod_type" in
+        apptainer)
+            printf '%s/%s.sif' "${__COPYET_CFG_DEFAULT_IMAGE_DIR:-${HOME}/copyet-images}" "$slug"
+            ;;
+        conda)
+            printf '%s/%s' "${__COPYET_CFG_DEFAULT_CONDA_ENV_DIR:-${HOME}/.conda/envs}" "$slug"
+            ;;
+        *)
+            printf '%s/%s' "${__COPYET_CFG_DEFAULT_ENV_DIR:-${HOME}/copyet-envs}" "$slug"
+            ;;
+    esac
 }
 
 __copyet_envcreate_set_default_link() {
@@ -294,25 +325,66 @@ __copyet_cmd_envcreate() {
         esac
     done
 
-    # --- Interactive Wizard ---
+    # --- Interactive Wizard (Option A: Domain -> Action) ---
     if [ "$interactive" -eq 1 ]; then
-        local mode_sel=""
+        local domain_sel="" domain="" action_sel=""
+        printf '\n'
         __copyet_ui_header "copyet envcreate"
-        __copyet_ui_info "(1) Create new Python env or pull container image + generate module"
-        __copyet_ui_info "(2) Adopt existing Python env or container image (auto-detect)"
+        printf '\n'
+        __copyet_ui_info "Select environment domain:"
+        __copyet_ui_info "(1) Python environment (Conda / Mamba / Venv)"
+        __copyet_ui_info "(2) Container image (Apptainer / Singularity)"
         printf 'Select [1-2]: '
-        IFS= read -r mode_sel || return 1
-        case "$mode_sel" in
-            1) mode="create" ;;
-            2) mode="adopt" ;;
+        IFS= read -r domain_sel || return 1
+        case "$domain_sel" in
+            1|python|py)       domain="python" ;;
+            2|container|sif)   domain="container" ;;
             *)
-                __copyet_ui_err "Invalid selection: '${mode_sel}'"
+                __copyet_ui_err "Invalid selection: '${domain_sel}'"
                 return 1
                 ;;
         esac
 
+        printf '\n'
+        if [ "$domain" = "python" ]; then
+            __copyet_ui_info "Python environment action:"
+            __copyet_ui_info "(1) Create new Conda / Mamba environment"
+            __copyet_ui_info "(2) Create new Python venv"
+            __copyet_ui_info "(3) Adopt existing Python environment (auto-detect)"
+            printf 'Select [1-3]: '
+            IFS= read -r action_sel || return 1
+            case "$action_sel" in
+                1|conda) mode="create"; mod_type="conda" ;;
+                2|venv)  mode="create"; mod_type="venv" ;;
+                3|adopt) mode="adopt" ;;
+                *)
+                    __copyet_ui_err "Invalid selection: '${action_sel}'"
+                    return 1
+                    ;;
+            esac
+        else
+            __copyet_ui_info "Container image action:"
+            __copyet_ui_info "(1) Pull new container image (Apptainer / Singularity)"
+            __copyet_ui_info "(2) Adopt existing .sif / sandbox (auto-detect)"
+            printf 'Select [1-2]: '
+            IFS= read -r action_sel || return 1
+            case "$action_sel" in
+                1|pull|create) mode="create"; mod_type="apptainer" ;;
+                2|adopt)       mode="adopt" ;;
+                *)
+                    __copyet_ui_err "Invalid selection: '${action_sel}'"
+                    return 1
+                    ;;
+            esac
+        fi
+
         if [ "$mode" = "adopt" ]; then
-            printf 'Path to existing env directory or container image:\n> '
+            printf '\n'
+            if [ "$domain" = "python" ]; then
+                printf 'Path to existing Python env directory:\n> '
+            else
+                printf 'Path to existing container image (.sif or sandbox):\n> '
+            fi
             IFS= read -r target_path || return 1
             target_path="$(__copyet_mod_trim "$target_path")"
             if [ -z "$target_path" ]; then
@@ -331,6 +403,13 @@ __copyet_cmd_envcreate() {
             source_ref="$__COPYET_ADOPT_SOURCE"
             manager="$__COPYET_ADOPT_MANAGER"
 
+            printf '\n'
+            if [ "$domain" = "python" ] && [ "$mod_type" = "apptainer" ]; then
+                __copyet_ui_warn "Path looks like a container image; continuing adoption as 'apptainer'."
+            elif [ "$domain" = "container" ] && [ "$mod_type" != "apptainer" ]; then
+                __copyet_ui_warn "Path looks like a '${mod_type}' environment; continuing adoption as '${mod_type}'."
+            fi
+
             __copyet_ui_kv "Detected target" "$mod_type" 16
             __copyet_ui_kv "Inferred history" "$__COPYET_ADOPT_HINT" 16
             __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) [${manager}]" 16
@@ -348,40 +427,84 @@ __copyet_cmd_envcreate() {
                 manager="$__COPYET_EC_MGR"
             fi
         else
-            local type_sel=""
-            __copyet_ui_info "(1) conda   (2) venv   (3) apptainer"
-            printf 'Runtime type [1-3]: '
-            IFS= read -r type_sel || return 1
-            case "$type_sel" in
-                1|conda)     mod_type="conda" ;;
-                2|venv)      mod_type="venv" ;;
-                3|apptainer) mod_type="apptainer" ;;
-                *)
-                    __copyet_ui_err "Invalid runtime type: '${type_sel}'"
-                    return 1
-                    ;;
-            esac
-
             __copyet_envcreate_pick_provider_interactive "$mod_type" || return 1
             provider="$__COPYET_EC_PROV"
             source_ref="$__COPYET_EC_SRC"
             manager="$__COPYET_EC_MGR"
 
             if [ "$mod_type" = "conda" ]; then
-                printf 'Python version (optional, e.g. 3.11; Enter to skip): '
+                local def_py="${__COPYET_CFG_DEFAULT_PYTHON:-latest}"
+                printf '\n'
+                __copyet_ui_info "Tip: Match Python version to the packages you plan to install (ML/GPU stacks often lag the newest Python)."
+                printf "Python version (e.g. 3.11, 3.12, 'latest', or 'none') [%s]: " "$def_py"
                 IFS= read -r py_ver || py_ver=""
+                py_ver="$(__copyet_mod_trim "$py_ver")"
+                [ -n "$py_ver" ] || py_ver="$def_py"
+
+                local ch_sel="" custom_ch="" ch_item=""
+                printf '\n'
+                __copyet_ui_info "Conda channel source:"
+                __copyet_ui_info "(1) conda-forge (recommended — open-source, avoids Anaconda ToS)"
+                __copyet_ui_info "(2) Provider default channels (uses ~/.condarc or site .condarc)"
+                __copyet_ui_info "(3) Custom channel(s)"
+                printf 'Select [1-3] (default 1): '
+                IFS= read -r ch_sel || ch_sel=""
+                ch_sel="$(__copyet_mod_trim "$ch_sel")"
+                [ -n "$ch_sel" ] || ch_sel="1"
+                case "$ch_sel" in
+                    1)
+                        override_channels=1
+                        conda_channels=("conda-forge")
+                        ;;
+                    2)
+                        override_channels=0
+                        conda_channels=()
+                        ;;
+                    3)
+                        printf 'Channel name(s) or URL(s) (space-separated): '
+                        IFS= read -r custom_ch || custom_ch=""
+                        local ch_parts=()
+                        read -r -a ch_parts <<< "$custom_ch"
+                        if [ "${#ch_parts[@]}" -gt 0 ]; then
+                            for ch_item in "${ch_parts[@]}"; do
+                                [ -n "$ch_item" ] && conda_channels+=("$ch_item")
+                            done
+                        fi
+                        if __copyet_ui_confirm "Override default channels?" "y"; then
+                            override_channels=1
+                        fi
+                        ;;
+                    *)
+                        __copyet_ui_err "Invalid channel selection: '${ch_sel}'"
+                        return 1
+                        ;;
+                esac
             elif [ "$mod_type" = "apptainer" ]; then
+                printf '\n'
                 printf 'Container URI (e.g. docker://repo/image:tag): '
                 IFS= read -r uri || return 1
+                uri="$(__copyet_mod_trim "$uri")"
             fi
         fi
 
+        printf '\n'
         printf 'Module name (e.g., myenv or app/1.0): '
         IFS= read -r mod_name || return 1
         mod_name="$(__copyet_mod_trim "$mod_name")"
 
-        if [ "$mode" = "create" ]; then
-            printf 'Custom env/image path (Enter for default): '
+        if [ "$mode" = "create" ] && [ -n "$mod_name" ]; then
+            local preview_path="" display_path=""
+            local preview_gbase=""
+            if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+                preview_gbase="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
+            fi
+            preview_path="$(__copyet_envcreate_default_target_path "$mod_type" "$mod_name" "$is_global" "$preview_gbase")"
+            display_path="$preview_path"
+            if [ -n "${HOME:-}" ] && [[ "$display_path" == "${HOME}/"* ]]; then
+                local tilde='~'
+                display_path="${tilde}/${display_path#"${HOME}/"}"
+            fi
+            printf 'Target path [Enter for %s]: ' "$display_path"
             IFS= read -r target_path || target_path=""
             target_path="$(__copyet_mod_trim "$target_path")"
         fi
@@ -389,6 +512,7 @@ __copyet_cmd_envcreate() {
         printf 'Optional tags (comma-separated): '
         IFS= read -r tags || tags=""
 
+        printf '\n'
         if __copyet_ui_confirm "Add Lmod / PATH / env dependencies?" "n"; then
             local dep_in=""
             printf 'Lmod modules (space-separated, Enter to skip): '
@@ -412,6 +536,7 @@ __copyet_cmd_envcreate() {
         IFS= read -r info_text || info_text=""
 
         if [[ "$mod_name" == */* ]]; then
+            printf '\n'
             if __copyet_ui_confirm "Set as default version for '${mod_name%%/*}'?" "n"; then
                 set_default=1
             fi
@@ -540,23 +665,14 @@ __copyet_cmd_envcreate() {
         fi
 
         # Default target path if --path omitted
-        local slug="${mod_name//\//_}"
         if [ -z "$target_path" ]; then
-            if [ "$is_global" -eq 1 ] && [ -n "$global_base" ]; then
-                if [ "$mod_type" = "apptainer" ]; then
-                    target_path="${global_base}/images/${slug}.sif"
-                else
-                    target_path="${global_base}/envs/${slug}"
-                fi
-            else
-                if [ "$mod_type" = "apptainer" ]; then
-                    target_path="${__COPYET_CFG_DEFAULT_IMAGE_DIR:-${HOME}/copyet-images}/${slug}.sif"
-                else
-                    target_path="${__COPYET_CFG_DEFAULT_ENV_DIR:-${HOME}/copyet-envs}/${slug}"
-                fi
-            fi
+            target_path="$(__copyet_envcreate_default_target_path "$mod_type" "$mod_name" "$is_global" "$global_base")"
         else
             target_path="$(__copyet_mod_expand_path "$target_path")"
+        fi
+
+        if [ "$interactive" -eq 1 ]; then
+            printf '\n'
         fi
 
         # Optional login-node build warning (outside scheduler jobs)
@@ -576,7 +692,43 @@ __copyet_cmd_envcreate() {
         __copyet_ui_info "Creating ${mod_type} target at ${target_path}..."
         case "$mod_type" in
             conda)
-                __copyet_runtime_conda_create "$provider" "$source_ref" "$manager" "$target_path" "$py_ver" "$override_channels" ${conda_channels[@]+"${conda_channels[@]}"} || return 1
+                local conda_rc=0
+                __copyet_runtime_conda_create "$provider" "$source_ref" "$manager" "$target_path" "$py_ver" "$override_channels" ${conda_channels[@]+"${conda_channels[@]}"} || conda_rc=$?
+                if [ "$conda_rc" -eq 42 ]; then
+                    if [ "$interactive" -eq 1 ] && [ "$auto_yes" -eq 0 ]; then
+                        local tos_sel=""
+                        printf '\n'
+                        __copyet_ui_warn "Conda blocked creation because Anaconda default-channel Terms of Service are not accepted."
+                        __copyet_ui_info "(1) Retry with conda-forge (--override-channels -c conda-forge) [recommended]"
+                        __copyet_ui_info "(2) Accept Anaconda ToS (pkgs/main & pkgs/r) now and retry"
+                        __copyet_ui_info "(3) Cancel"
+                        printf 'Select [1-3] (default 1): '
+                        IFS= read -r tos_sel || tos_sel="3"
+                        tos_sel="$(__copyet_mod_trim "$tos_sel")"
+                        [ -n "$tos_sel" ] || tos_sel="1"
+                        case "$tos_sel" in
+                            1)
+                                __copyet_ui_info "Retrying with conda-forge..."
+                                __copyet_runtime_conda_create "$provider" "$source_ref" "$manager" "$target_path" "$py_ver" 1 "conda-forge" || return 1
+                                ;;
+                            2)
+                                __copyet_ui_info "Accepting Anaconda default-channel Terms of Service..."
+                                __copyet_runtime_conda_accept_tos "$provider" "$source_ref" "$manager" || return 1
+                                __copyet_ui_info "Retrying Conda environment creation..."
+                                __copyet_runtime_conda_create "$provider" "$source_ref" "$manager" "$target_path" "$py_ver" "$override_channels" ${conda_channels[@]+"${conda_channels[@]}"} || return 1
+                                ;;
+                            *)
+                                __copyet_ui_info "Cancelled."
+                                return 1
+                                ;;
+                        esac
+                    else
+                        __copyet_ui_info "Hint: Re-run with '--channel conda-forge --override-channels', or accept Anaconda ToS once via 'conda tos accept'."
+                        return 1
+                    fi
+                elif [ "$conda_rc" -ne 0 ]; then
+                    return "$conda_rc"
+                fi
                 ;;
             venv)
                 __copyet_runtime_venv_create "$provider" "$source_ref" "$target_path" || return 1

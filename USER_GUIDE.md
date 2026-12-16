@@ -85,19 +85,21 @@ COPYET_LIMITER_CORES=4
 COPYET_WARN_LOGIN_BUILD=1
 
 # Default storage for `pyet envcreate` when --path is omitted
+COPYET_DEFAULT_CONDA_ENV_DIR="$HOME/.conda/envs"
 COPYET_DEFAULT_ENV_DIR="$HOME/copyet-envs"
 COPYET_DEFAULT_IMAGE_DIR="$HOME/copyet-images"
+COPYET_DEFAULT_PYTHON="latest"
 
 # Stateless-node Apptainer temp/cache guardrails (avoids filling RAM-backed /tmp)
 COPYET_APPTAINER_TMPDIR="$HOME/.cache/copyet/tmp"
 COPYET_APPTAINER_CACHEDIR="$HOME/.cache/copyet/apptainer"
 ```
 
-| Scope | Module Dir | Default Env Dir | Default Image Dir |
-| :--- | :--- | :--- | :--- |
-| **User** | `~/.local/share/copyet/modules` | `~/copyet-envs` | `~/copyet-images` |
-| **By-admin** | `~/.local/share/copyet/modules-byadmin` | — | — |
-| **Global** | `<prefix>/modules/<category>` (`core` default) | `<prefix>/envs` | `<prefix>/images` |
+| Scope | Module Dir | Conda Envs | Venv Envs | Container Images |
+| :--- | :--- | :--- | :--- | :--- |
+| **User** | `~/.local/share/copyet/modules` | `~/.conda/envs` | `~/copyet-envs` | `~/copyet-images` |
+| **By-admin** | `~/.local/share/copyet/modules-byadmin` | — | — | — |
+| **Global** | `<prefix>/modules/<category>` (`core` default) | `<prefix>/envs` | `<prefix>/envs` | `<prefix>/images` |
 
 ---
 
@@ -176,25 +178,40 @@ Run **`pyet envcreate`** with no arguments for the interactive wizard, or pass C
 
 ```text
 $ pyet envcreate
-| copyet envcreate
-| (1) Create new Python env or pull container image + generate module
-| (2) Adopt existing Python env or container image (auto-detect)
-Select [1-2]: 2
 
-Path to existing env directory or container image:
+| copyet envcreate
+
+| Select environment domain:
+| (1) Python environment (Conda / Mamba / Venv)
+| (2) Container image (Apptainer / Singularity)
+Select [1-2]: 1
+
+| Python environment action:
+| (1) Create new Conda / Mamba environment
+| (2) Create new Python venv
+| (3) Adopt existing Python environment (auto-detect)
+Select [1-3]: 3
+
+Path to existing Python env directory:
 > ~/old-envs/exp01
 
-| Detected target  : conda (inferred mamba at ~/miniforge3)
+| Detected target  : conda
+| Inferred history : inferred mamba at ~/miniforge3
 | Matched provider : local (~/miniforge3) [mamba]
 Confirm provider? [Y/n]: y
 
 Module name (e.g., myenv or app/1.0): exp/01
 Optional tags (comma-separated): ml, cpu
+
 Add Lmod / PATH / env dependencies? [y/N]: n
 Short description (optional): Legacy experiment environment
 
+Set as default version for 'exp'? [y/N]: y
+
 | [OK] Module created: ~/.local/share/copyet/modules/exp/01.copyet
 ```
+
+For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version you enter to match your target packages, e.g., `3.11`/`3.12`), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and previews `~/.conda/envs/<slug>` as the default path.
 
 ### Non-Interactive Examples
 
