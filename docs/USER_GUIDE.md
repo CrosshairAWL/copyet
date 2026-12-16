@@ -47,11 +47,11 @@ sudo ./bin/copyet-install install --global --prefix /opt/copyet
 
 # Zero-downtime staged upgrade + canary QA (active users stay on current release)
 sudo ./bin/copyet-install stage --global --prefix /opt/copyet
-source /opt/copyet/releases/v0.1.0/init/profile.sh
+source /opt/copyet/releases/v0.2.0/init/profile.sh
 pyet --version && pyet doctor
 
 # Atomic cutover across login, compute, and interactive nodes (no image rebuild required)
-sudo ./bin/copyet-install activate --global --prefix /opt/copyet 0.1.0
+sudo ./bin/copyet-install activate --global --prefix /opt/copyet 0.2.0
 
 # One-shot upgrade shortcut (stage + activate)
 sudo ./bin/copyet-install update --global --prefix /opt/copyet
@@ -400,8 +400,8 @@ Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 1. **Stage & canary before cutover**:
    ```bash
    sudo ./bin/copyet-install stage --global --prefix /share/software/copyet
-   source /share/software/copyet/releases/v0.1.0/init/profile.sh && pyet doctor --all
-   sudo ./bin/copyet-install activate --global --prefix /share/software/copyet 0.1.0
+   source /share/software/copyet/releases/v0.2.0/init/profile.sh && pyet doctor --all
+   sudo ./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
    ```
 2. **Configure `<prefix>/etc/copyet.conf`**:
    - Set `COPYET_ADMIN_CONTACT` to your support contact.

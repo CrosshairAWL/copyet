@@ -6,9 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+Exploratory HPC/WSL QA polish, streamlined CLI subcommands, safer environment transitions, and terminal UI overhaul.
+
+### Changed
+- **CLI Subcommand Rename**: Renamed `envcreate` → `create` and `envmanage` → `manage` across CLI dispatch, tab completion, docs, and tests.
+- **Documentation Layout**: Moved `ARCHITECTURE.md` and `USER_GUIDE.md` under `docs/` and removed temporary `HANDOFF.md`.
+- **Conda Defaults**: Changed default Conda env storage to `~/.conda/envs` (`COPYET_DEFAULT_CONDA_ENV_DIR`), default Python version to `latest` (`COPYET_DEFAULT_PYTHON`), and default wizard channel to `conda-forge`.
+
+### Added
+- **Interactive `pyet create` Overhaul**:
+  - Domain-first wizard (Python environment vs. Container image), `Existing modules:` reference list, immediate name/collision validation, explicit Default vs. Custom storage picker, Python compatibility tip, and interactive `CondaToSNonInteractiveError` recovery.
+  - Bounded, Lustre/NFS-safe auto-discovery picker for unmanaged Conda/Venv environments and `.sif`/sandbox containers during adopt (filtering out already-managed targets and base Conda roots).
+  - Python version labels alongside detected `venv` providers and Lmod-deduplicated Conda provider detection (`lib/providers/detect.sh`).
+- **Interactive `pyet manage` Overhaul**:
+  - Numbered user-module picker (with `(D)`, `[type]`, and `(active)` badges, defaulting to the active module) and `(0) Exit` / `(0) Cancel` options across all top-level and interactive menus.
+  - Menu-driven `manage edit` with 1-click import of newly loaded shell Lmod modules, searchable `module avail` picker, Readline `<TAB>` path completion, multi-line `[env]` editor, and active-module reload reminder (`--add-path-prepend` / `--add-path-append` CLI flags).
+  - Type-aware interactive `manage rename` (3-way module / `.sif`-only / both menu for Apptainer; module-only with concise rationale for Conda and Venv).
+  - Danger Zone permanent-deletion summary requiring literal `yes`, active-module warning, and `~/.conda/environments.txt` stale-entry cleanup.
+- **Swap-Aware Lmod & Transparent Conflict Warnings**:
+  - `lib/core/state.sh`: Detects same-family pre-loaded Lmod swaps (e.g., `Anaconda3/2025` → `Anaconda3/2024`), warns transparently, and restores displaced modules automatically on `pyet unload` (`COPYET_ACTIVE_LMOD_RESTORE`). Announces deactivation of prior external venv/Conda envs.
+  - `lib/commands/load.sh`: Transparent pre-load warnings for pre-loaded Conda/Python Lmod modules, `PYTHONHOME`/`PYTHONPATH`, and container `PYTHONPATH` leaks (without silently unloading unrelated user Lmod modules).
+- **Terminal UI Polish (`lib/core/ui.sh`)**:
+  - 72-column prose wrapping with aligned continuations for `[OK]`/`[WARN]`/`[ERR]` badges while keeping paths, compact `Label: /path` confirmations, and commands unbroken.
+  - Unified runtime type badge colors across all commands (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and numbered choices, standardized interactive TTY spacing, and compact bordered splash/summary cards.
+
 ## [0.1.0] - 2026-12-16
 
-Initial Phase 1 release (canary QA) for Conda/Mamba/Micromamba, Python Venv, and Apptainer/Singularity workflows on HPC clusters and Linux workstations.
+Initial Phase 1 release (M1–M6) for Conda/Mamba/Micromamba, Python Venv, and Apptainer/Singularity workflows on HPC clusters and Linux workstations.
 
 ### Added
 - **Core CLI & Shell Integration**:
@@ -21,14 +47,9 @@ Initial Phase 1 release (canary QA) for Conda/Mamba/Micromamba, Python Venv, and
   - Conda/Mamba/Micromamba (`lib/runtimes/conda.sh`, `lib/providers/conda_provider.sh`) using manager-native shell hooks, with automatic `condabin` `PATH` cleanup on unload.
   - Python Venv (`lib/runtimes/venv.sh`, `lib/providers/python_provider.sh`) supporting Lmod, system, and local Python providers.
   - Apptainer/Singularity (`lib/runtimes/apptainer.sh`, `lib/providers/container_provider.sh`) with NVIDIA (`--nv`) / AMD (`--rocm`) GPU auto-detection, conflict warnings, flag deduplication, stateless `/tmp` guardrails (`APPTAINER_TMPDIR`/`CACHEDIR`), interactive `pyet exit` shim (`share/container-shims/exit-shim.sh`), and non-interactive `bin/pyet-run` batch runner (`srun`/`mpirun` compatible).
-  - Transactional rollback (`lib/core/state.sh`) with swap-aware Lmod restoration (`COPYET_ACTIVE_LMOD_RESTORE`), transparent pre-load conflict warnings (pre-loaded Conda/Python Lmod modules, `PYTHONHOME`/`PYTHONPATH`, announced foreign env deactivation), and login-node BLAS/OpenMP thread limiter (`lib/core/limiter.sh`).
+  - Transactional rollback (`lib/core/state.sh`) and login-node BLAS/OpenMP thread limiter (`lib/core/limiter.sh`).
 - **Environment Creation, Management & Diagnostics**:
-  - `pyet create`: domain-first interactive wizard (Python vs. Container) and CLI flags for creating or adopting Conda (`~/.conda/envs` default, `latest` isolated Python default, `conda-forge` channel picker + explicit `CondaToSNonInteractiveError` recovery, `--channel`/`--override-channels`), Venv (with Python version labels), and Apptainer targets; bounded auto-discovery picker for unmanaged Python envs and `.sif` images during adopt (`lib/providers/detect.sh`).
-  - `pyet manage`: type-aware interactive `rename` (`.sif`-only, module-only, or both for Apptainer; module-only for Conda/Venv; flat-to-versioned promotion and `default` symlink updates), `set-default`, menu-driven `edit` (1-click import of newly loaded shell Lmod modules, searchable `module avail` picker, Readline `<TAB>` paths, CLI flags, or `$EDITOR` with post-edit validation), and `delete` (Danger Zone `yes` confirmation, shared-target scan, symlink/folder and `~/.conda/environments.txt` cleanup).
-  - `pyet doctor [module | --all]`: installation health, Lmod-deduplicated provider/GPU detection, and module validation.
-  - `pyet ss [script] [--dry-run]`: safe `#SBATCH` submit-script scanner for Open OnDemand Job Composer and interactive debugging.
-- **Terminal UI & Accessibility**:
-  - 72-column prose wrapping with aligned status-badge continuations (`lib/core/ui.sh`), unified runtime type badge colors across all commands (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and numbered menus with `(0) Exit`/`Cancel`, and compact bordered splash cards.
+  - Interactive and CLI environment/module creation and adoption (`--channel`/`--override-channels`, provider/history inference), lifecycle management (`rename`, `set-default`, `edit`, `delete`), diagnostics (`pyet doctor [module | --all]`), and safe `#SBATCH` submit-script scanner (`pyet ss [script] [--dry-run]`).
 - **Installer & Release Lifecycle**:
   - `bin/copyet-install`: `--local` and `--global` `install`, `stage`, `activate`, `rollback`, `update`, and `uninstall [--purge]` using atomic `current -> releases/v<ver>` symlinks for shared NFS/stateless nodes.
 - **Testing & Licensing**:
