@@ -1,33 +1,34 @@
-# copyet — Summarized User Guide (Phase 1 Mockup)
+# copyet — User Guide
 
-> **Status**: Design mockup aligned with [ARCHITECTURE.md](ARCHITECTURE.md) (Phase 1: Conda, Python Venv, Apptainer/Singularity). Commands and outputs below illustrate the target UX.
-
-**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) wraps Python environments and container images into Lmod-style modules and manages their full lifecycle. Both `copyet` and its short alias **`pyet`** work identically.
+**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) wraps Conda/Mamba/Micromamba environments, Python venvs, and Apptainer/Singularity containers into declarative Lmod-style modules and manages their full lifecycle. Both `copyet` and its short alias **`pyet`** work identically.
 
 ## Contents
 
-1. [Install, Update, Rollback & Uninstall](#1-install-update-rollback--uninstall)
+1. [Install, Upgrade, Rollback & Uninstall](#1-install-upgrade-rollback--uninstall)
 2. [Configuration & Default Directories](#2-configuration--default-directories)
 3. [Discover, Load & Unload Modules](#3-discover-load--unload-modules)
 4. [Create or Adopt Environments (`envcreate`)](#4-create-or-adopt-environments-envcreate)
-5. [Manage Versions, Tags & Modules (`envmanage`)](#5-manage-versions-tags--modules-envmanage)
+5. [Manage Versions, Metadata & Cleanup (`envmanage`)](#5-manage-versions-metadata--cleanup-envmanage)
 6. [Containers, Slurm Batch & Open OnDemand](#6-containers-slurm-batch--open-ondemand)
-7. [Diagnostics (`doctor`)](#7-diagnostics-doctor)
-8. [Command Cheat Sheet](#8-command-cheat-sheet)
+7. [Declarative `.copyet` Module Format](#7-declarative-copyet-module-format)
+8. [Diagnostics (`doctor`)](#8-diagnostics-doctor)
+9. [Cluster Admin Deployment & Site Setup](#9-cluster-admin-deployment--site-setup)
+10. [Troubleshooting & FAQ](#10-troubleshooting--faq)
+11. [Command Cheat Sheet](#11-command-cheat-sheet)
 
 ---
 
-## 1. Install, Update, Rollback & Uninstall
+## 1. Install, Upgrade, Rollback & Uninstall
 
-### Local Installation (Single OS User / Workstation / Global Override)
+### Local Installation (Single OS User / Workstation / Personal Override)
 
 ```bash
-# Install from repo checkout or unpacked release tarball
+# Install from a repo checkout or unpacked release tarball
 ./bin/copyet-install install --local
 source ~/.bashrc
-pyet --version
+pyet --version && pyet doctor
 
-# Update to a newer VERSION (keeps ~/.config/copyet/ and modules intact)
+# Upgrade to a newer VERSION (preserves ~/.config/copyet/ and modules)
 ./bin/copyet-install update --local
 
 # Roll back to a previously installed version
@@ -38,44 +39,56 @@ pyet --version
 ./bin/copyet-install uninstall --local --purge
 ```
 
-### Global Installation (Shared HPC NFS / Stateless Nodes)
+### Global Installation (Shared NFS / Stateless HPC Nodes)
 
 ```bash
-# First-time install (creates <prefix>/releases/, current symlink, etc/, modules/, /etc/profile.d/copyet.sh)
-sudo ./bin/copyet-install install --global --prefix /share/software/copyet
+# First-time install (deploys releases/, current symlink, etc/, modules/, /etc/profile.d/copyet.sh)
+sudo ./bin/copyet-install install --global --prefix /opt/copyet
 
-# Zero-downtime staged upgrade + canary QA (does not affect active users yet)
-sudo ./bin/copyet-install stage --global --prefix /share/software/copyet
-source /share/software/copyet/releases/v1.0.0/init/profile.sh
+# Zero-downtime staged upgrade + canary QA (active users stay on current release)
+sudo ./bin/copyet-install stage --global --prefix /opt/copyet
+source /opt/copyet/releases/v0.1.0/init/profile.sh
 pyet --version && pyet doctor
 
-# Atomic cutover across LN, CN, and IN (flips `current` symlink; no image rebuild needed)
-sudo ./bin/copyet-install activate --global --prefix /share/software/copyet 1.0.0
+# Atomic cutover across login, compute, and interactive nodes (no image rebuild required)
+sudo ./bin/copyet-install activate --global --prefix /opt/copyet 0.1.0
 
 # One-shot upgrade shortcut (stage + activate)
-sudo ./bin/copyet-install update --global --prefix /share/software/copyet
+sudo ./bin/copyet-install update --global --prefix /opt/copyet
 
 # Instant rollback if needed
-sudo ./bin/copyet-install rollback --global --prefix /share/software/copyet 0.1.0
+sudo ./bin/copyet-install rollback --global --prefix /opt/copyet <prev-ver>
 
 # Uninstall (preserves etc/copyet.conf and modules/ unless --purge is passed)
-sudo ./bin/copyet-install uninstall --global --prefix /share/software/copyet
+sudo ./bin/copyet-install uninstall --global --prefix /opt/copyet
 ```
+
+*(Use your cluster's shared NFS software directory as `--prefix`, e.g., `/share/software/copyet`.)*
 
 ---
 
 ## 2. Configuration & Default Directories
 
-Config load order: **built-in defaults → `<prefix>/etc/copyet.conf` → `~/.config/copyet/copyet.conf`**.
+Config load order (later entries override earlier ones):
+**built-in defaults** -> **`<prefix>/etc/copyet.conf`** -> **`~/.config/copyet/copyet.conf`** -> **`COPYET_*` env vars**.
+
+Config files are parsed strictly as key-value data (never sourced or `eval`ed). See [etc/copyet.conf.example](etc/copyet.conf.example) for all options:
 
 ```ini
 # Example copyet.conf
 COPYET_ADMIN_CONTACT="hpc-support@example.org"
+COPYET_COLOR="auto"
+
+# Login-node BLAS/OpenMP thread limiter (skipped automatically inside scheduler jobs)
 COPYET_LIMITER_ENABLE=1
 COPYET_LIMITER_CORES=4
+COPYET_WARN_LOGIN_BUILD=1
 
+# Default storage for `pyet envcreate` when --path is omitted
 COPYET_DEFAULT_ENV_DIR="$HOME/copyet-envs"
 COPYET_DEFAULT_IMAGE_DIR="$HOME/copyet-images"
+
+# Stateless-node Apptainer temp/cache guardrails (avoids filling RAM-backed /tmp)
 COPYET_APPTAINER_TMPDIR="$HOME/.cache/copyet/tmp"
 COPYET_APPTAINER_CACHEDIR="$HOME/.cache/copyet/apptainer"
 ```
@@ -103,28 +116,26 @@ Example output:
   myml/v1                      [venv]
   pytorch/2.3-cuda12.1         [conda]
   pytorch/2.4-cuda12.4 (D)     [apptainer]
-  pytorch/dev                  [venv]
 
---- AI / Machine Learning (/share/software/copyet/modules/ai-ml)
+--- AI / Machine Learning (/opt/copyet/modules/ai-ml)
   alphafold/2.3.2              [apptainer]
   pytorch/2.4-cuda12.4 (D)     [conda]
 ```
 
-*(Note: `(D)` marks the symlinked `default` version; entries are color-coded by runtime type.)*
+`(D)` marks the symlinked `default` version. Precedence follows `COPYET_MODULEPATH` order (user -> by-admin -> global categories); shadowed modules trigger a warning and can be inspected with `pyet info`.
 
-### Inspect a Module (Read-Only, Never Executes)
+### Inspect a Module (Read-Only)
 
 ```bash
 pyet info pytorch/2.4-cuda12.4
 ```
 
-Example output:
 ```text
 | copyet module: pytorch/2.4-cuda12.4
 | Tier         : USER DEFINED
 | File         : ~/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet
 | Type         : apptainer
-| Provider     : system (/usr/bin/apptainer)
+| Provider     : system (/usr/local/bin/apptainer)
 | Target       : ~/copyet-images/pytorch_2.4_cu124.sif
 | Flags        : --bind /data:/data (+ auto GPU detection)
 | Tags         : gpu, cuda12, ml
@@ -137,29 +148,31 @@ Example output:
 pyet load pytorch/2.3-cuda12.1   # Exact version
 pyet load pytorch                # Resolves `default` symlink, else highest numeric version
 pyet pytorch                     # Implicit load shorthand
+pyet load --batch tf/latest      # Force batch mode (`pyet-run`) even in an interactive TTY
 
 pyet active                      # Show active module, env path, and loaded deps
-pyet unload                      # Alias: `pyet exit` or `pyet quit`
+pyet unload                      # Aliases: `pyet exit`, `pyet quit`
 ```
 
-- `pyet unload` deactivates Conda/Venv and **strictly reverts only** the Lmod modules, `PATH` entries, `[env]` overrides, login-node thread limits, and `PS1` added by `copyet`.
+- `pyet unload` deactivates Conda/Venv and **strictly reverts only** the Lmod modules, `PATH` entries (including hook-added `condabin`), `[env]` overrides, login-node thread limits, and `PS1` added by `copyet`.
 - If `pyet load` fails partway through, partial `[deps]` / `[env]` changes roll back automatically.
 
 ### Shared Team / Project Module Roots (`use` / `unuse`)
 
 ```bash
-pyet use /share/projects/lab-a/copyet-modules      # Adds root to COPYET_MODULEPATH
-pyet list                                          # Now displays lab-a modules
-pyet unuse /share/projects/lab-a/copyet-modules    # Removes root from current session
+pyet use /share/projects/lab-a/copyet-modules            # Prepend root to COPYET_MODULEPATH
+pyet use --append /share/projects/lab-b/copyet-modules   # Append root at lower priority
+pyet list
+pyet unuse /share/projects/lab-a/copyet-modules
 ```
 
 ---
 
 ## 4. Create or Adopt Environments (`envcreate`)
 
-Run **`pyet envcreate`** with no arguments for the interactive wizard, or pass CLI flags for scripted/admin workflows.
+Run **`pyet envcreate`** with no arguments for the interactive wizard, or pass CLI flags for scripted and admin workflows.
 
-### Interactive Wizard Flow (Mockup)
+### Interactive Wizard Example
 
 ```text
 $ pyet envcreate
@@ -171,8 +184,7 @@ Select [1-2]: 2
 Path to existing env directory or container image:
 > ~/old-envs/exp01
 
-| Detected target  : Conda environment
-| Inferred history : created with mamba (~/miniforge3)
+| Detected target  : conda (inferred mamba at ~/miniforge3)
 | Matched provider : local (~/miniforge3) [mamba]
 Confirm provider? [Y/n]: y
 
@@ -187,35 +199,36 @@ Short description (optional): Legacy experiment environment
 ### Non-Interactive Examples
 
 ```bash
-# Create a new Conda env (into COPYET_DEFAULT_ENV_DIR unless --path is set)
+# Create a new Conda env (uses conda-forge cleanly without Anaconda defaults ToS prompts)
 pyet envcreate --mode create --type conda --name pytorch/2.4-cuda12.4 \
   --python 3.11 --channel conda-forge --override-channels \
-  --lmod CUDA/12.4.0 --tags gpu,cuda12 --set-default
+  --lmod CUDA/12.4.0 --tags gpu,cuda12 --set-default -y
 
 # Create a Python Venv using an Lmod Python module
 pyet envcreate --mode create --type venv --name tools/postproc \
-  --provider lmod --source Python/3.11.5
+  --provider lmod --source Python/3.11.5 -y
 
-# Pull an Apptainer image into COPYET_DEFAULT_IMAGE_DIR
+# Pull an Apptainer image into COPYET_DEFAULT_IMAGE_DIR (respects APPTAINER_TMPDIR guardrail)
 pyet envcreate --mode create --type apptainer --name bio/blast-2.15 \
-  --uri docker://ncbi/blast:2.15.0
+  --uri docker://ncbi/blast:2.15.0 -y
 
-# Adopt an existing env/image (auto-detects Conda manager, venv Python origin, or SIF header)
-pyet envcreate --mode adopt --path ~/old-venvs/qe-tools --name qe/tools
+# Adopt an existing env/image (auto-detects Conda history, pyvenv.cfg origin, or SIF magic header)
+pyet envcreate --mode adopt --path ~/containers/tensorflow_latest.sif \
+  --name tf/latest --tags ml,tf --set-default -y
 
-# Admin: create a global module in a specific category (default category: core)
-pyet envcreate --mode adopt --path /share/software/images/af2.sif \
-  --name alphafold/2.3.2 --global bio --set-default
+# Admin: adopt into a global category (default category: core)
+pyet envcreate --mode adopt --path /opt/copyet/images/af2.sif \
+  --name alphafold/2.3.2 --global bio --set-default -y
 ```
 
 ---
 
-## 5. Manage Versions, Tags & Modules (`envmanage`)
+## 5. Manage Versions, Metadata & Cleanup (`envmanage`)
 
-Run **`pyet envmanage`** interactively, or invoke sub-actions directly:
+Run **`pyet envmanage`** for the interactive menu, or invoke actions directly:
 
 ```bash
-# Switch default version (updates <name>/default symlink)
+# Switch default version (atomically updates <name>/default symlink)
 pyet envmanage set-default pytorch/2.3-cuda12.1
 
 # Rename/retag a version (auto-updates `default` symlink if it pointed here)
@@ -224,16 +237,19 @@ pyet envmanage rename pytorch/dev pytorch/2.5-rc1
 # Promote a flat module into a versioned folder
 pyet envmanage rename myml myml/v1
 
-# Rename module AND underlying target (supported for Apptainer .sif; optional slow
-# `conda rename` with warning for Conda; module-only for Venv to avoid broken shebangs)
+# Rename module AND underlying target:
+#   - Apptainer: moves .sif file and updates env_path
+#   - Conda: warns about slow 2x-disk clone and runs `conda rename`
+#   - Venv: refuses moving directory (prevents broken shebangs) and renames module only
 pyet envmanage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target
 
-# Edit fields interactively (tags, info, deps, env, flags) or open in $EDITOR with validation
-pyet envmanage edit pytorch/2.4-cuda12.4
+# Edit fields via CLI flags, interactive prompt, or $EDITOR (with post-edit schema validation)
+pyet envmanage edit pytorch/2.4-cuda12.4 --tags "gpu,ml" --add-lmod CUDA/12.4.0 --add-env OMP_NUM_THREADS=4
 pyet envmanage edit pytorch/2.4-cuda12.4 --editor
 
-# Delete module (asks separately before removing underlying env/image, and warns if shared)
-pyet envmanage delete pytorch/2.5-rc1
+# Delete module (scans for shared targets, asks separately before removing underlying env/image,
+# and cleans up dangling `default` symlinks and empty folders)
+pyet envmanage delete pytorch/2.5-rc1 --module-only
 pyet envmanage delete pytorch/2.5-rc1 --delete-target
 ```
 
@@ -243,64 +259,144 @@ pyet envmanage delete pytorch/2.5-rc1 --delete-target
 
 ### Interactive Container Session
 
-```bash
-$ pyet load pytorch/2.4-cuda12.4
-| Activating : pytorch/2.4-cuda12.4 [apptainer]
-| GPU detect : NVIDIA GPU -> auto-adding --nv
-| Extra Apptainer flags (Enter to skip): --bind /scratch:/scratch
-| Launching interactive container shell...
+When `pyet load <container-module>` runs in an interactive TTY, it prompts for optional extra Apptainer flags, auto-detects NVIDIA (`--nv`) or AMD (`--rocm`) GPUs, binds a lightweight in-container exit shim, and launches the container shell:
 
-Apptainer> python -c "import torch; print(torch.cuda.is_available())"
-True
-Apptainer> pyet exit       # In-container shim cleanly exits session & restores host env
+```text
+$ pyet load tf/latest
+| Activating    : tf/latest [apptainer]
+| Extra Apptainer flags (Enter to skip): --bind /data:/data
+| Launching interactive container shell (run 'pyet exit' or 'exit' to leave)...
+
+Apptainer> pyet active
+| Inside copyet container: tf/latest
+| Image        : /home/user/containers/tensorflow_latest.sif
+| Exit session : run "pyet exit" or "exit"
+
+Apptainer> python3 -c "import tensorflow as tf; print(tf.__version__)"
+2.22.0
+Apptainer> pyet exit
 ```
+
+Host `COPYET_ACTIVE_*` state, `APPTAINER_BIND`, `APPTAINER_TMPDIR`, and caller traps restore automatically on exit.
 
 ### Slurm Batch Job (`pyet-run`)
 
+In non-interactive scripts (or with `pyet load --batch`), container modules arm **`pyet-run`**, a Pure Bash executable in `PATH` compatible with `srun`, `mpirun`, and non-Bash subprocesses:
+
 ```bash
 #!/bin/bash -l
-#SBATCH --job-name=train_pt
-#SBATCH --gpus=1
+#SBATCH --job-name=train_tf
+#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 
 module purge
 module load CUDA/12.4.0
 
-# Optional extra container flags for batch jobs
+# Optional job-specific container flags (merged & deduplicated with module [flags] and auto GPU)
 export COPYET_CONTAINER_FLAGS="--bind $PWD/data:/data"
 
-pyet load pytorch/2.4-cuda12.4
+pyet load tf/latest
 
-# For Conda/Venv modules, run `python` directly; for container modules, use `pyet-run`:
-pyet-run python train.py --epochs 20
+# For Conda/Venv modules, run `python` directly; for container modules, wrap with `pyet-run`:
+srun pyet-run python3 train.py --epochs 20
 ```
 
 ### Open OnDemand Job Composer (`pyet ss`)
 
-Inside a job directory containing a `#SBATCH` submit script:
+Inside a job directory containing a `#SBATCH` submit script, `pyet ss` safely extracts and replays only `module`/`ml`, `COPYET_CONTAINER_FLAGS`, and `copyet`/`pyet` lines (never sourcing or executing job commands):
+
 ```bash
-pyet ss                 # Auto-detects `#SBATCH` script in CWD and loads its Lmod + copyet modules
-pyet ss run_gpu.slurm   # Or target a specific submit script explicitly
+pyet ss --dry-run            # Preview directives without modifying your shell
+pyet ss                      # Auto-detect single #SBATCH script in CWD and load its modules
+pyet ss run_gpu.slurm        # Target a specific submit script explicitly
 ```
 
 ---
 
-## 7. Diagnostics (`doctor`)
+## 7. Declarative `.copyet` Module Format
+
+`.copyet` files are plain INI data files parsed line-by-line by `lib/core/module_io.sh` (never `source`d or `eval`ed). Controlled variable expansion supports `$HOME`, `~/`, and `$COPYET_ENV_PATH`; command substitutions like `$(...)` remain literal text.
+
+```ini
+[meta]
+schema = 1
+type = conda                 # conda | venv | apptainer
+tags = gpu, cuda12, ml       # comma-separated tags for `pyet list --tag`
+
+[runtime]
+provider = lmod              # lmod | system | local | none
+source = Anaconda3/2025.06-1 # Lmod module, install root, binary path, or none
+manager = conda              # conda | mamba | micromamba | venv | apptainer | singularity
+env_path = ~/copyet-envs/pytorch_2.4
+
+[deps]
+lmod = CUDA/12.4.0           # repeatable
+path_prepend = $COPYET_ENV_PATH/custom/bin
+path_append = /opt/extra/bin
+
+[env]
+HF_HOME = $HOME/.cache/huggingface
+
+[flags]
+# Apptainer/Singularity flags (repeatable lines; quoted spaces supported)
+--bind "/shared data:/data"
+
+[info]
+PyTorch 2.4 CUDA 12.4 environment.
+```
+
+---
+
+## 8. Diagnostics (`doctor`)
 
 ```bash
-# Check installation mode, VERSION, COPYET_MODULEPATH, detected providers, and GPU status
+# Installation mode, VERSION, COPYET_MODULEPATH, detected providers, GPU & guardrails
 pyet doctor
 
-# Validate a specific module (schema, env_path, Lmod deps, provider availability)
+# Validate a single module (schema, env_path, provider, Lmod deps)
 pyet doctor pytorch/2.4-cuda12.4
 
-# Audit all visible modules (flags broken env paths, missing deps, dangling default symlinks)
+# Audit all visible modules (flags broken paths, missing Lmod deps, dangling defaults, collisions)
 pyet doctor --all
 ```
 
 ---
 
-## 8. Command Cheat Sheet
+## 9. Cluster Admin Deployment & Site Setup
+
+Recommended checklist for HPC cluster admins deploying globally on shared NFS:
+
+1. **Stage & canary before cutover**:
+   ```bash
+   sudo ./bin/copyet-install stage --global --prefix /share/software/copyet
+   source /share/software/copyet/releases/v0.1.0/init/profile.sh && pyet doctor --all
+   sudo ./bin/copyet-install activate --global --prefix /share/software/copyet 0.1.0
+   ```
+2. **Configure `<prefix>/etc/copyet.conf`**:
+   - Set `COPYET_ADMIN_CONTACT` to your support contact.
+   - Enable `COPYET_LIMITER_ENABLE=1` and `COPYET_LIMITER_CORES=4` to prevent oversubscription on login nodes.
+   - Point `COPYET_APPTAINER_TMPDIR` and `COPYET_APPTAINER_CACHEDIR` to persistent storage (e.g., `$HOME/.cache/copyet/...` or `/scratch/$USER/...`) so stateless nodes with RAM-backed `/tmp` do not OOM during image pulls or builds.
+3. **Organize global categories**:
+   Create subdirectories under `<prefix>/modules/` (e.g., `core`, `ai-ml`, `bio`) and add an optional single-line `header.txt` in each directory to customize its display title in `pyet list`.
+4. **Anaconda 2025.06+ site tip**:
+   If your EasyBuild/Lmod stack ships `Anaconda3/2025.06+` (`conda-anaconda-tos`), either document `--channel conda-forge --override-channels` for `pyet envcreate` or place a site `.condarc` (`channels: [conda-forge, nodefaults]`, `default_channels: []`) in the Anaconda install root so `conda create` and `conda rename` work non-interactively.
+
+---
+
+## 10. Troubleshooting & FAQ
+
+- **`CondaToSNonInteractiveError` when running `pyet envcreate --type conda`**:
+  Anaconda 2025.06+ requires accepting Terms of Service for `defaults` (`pkgs/main`, `pkgs/r`). Pass `--channel conda-forge --override-channels` to `pyet envcreate`, or accept the channels once via `conda tos accept`.
+- **Why does `pyet envmanage rename --rename-target` refuse to move a Python `venv` directory?**
+  Python venvs embed absolute paths in script shebangs and `pyvenv.cfg`; moving the directory breaks them. `copyet` safely renames the `.copyet` module file while keeping the venv path intact.
+- **Interactive terminal, but I want to run a single container command via `pyet-run`**:
+  Use `pyet load --batch <container-module>` to arm `pyet-run` without dropping into an interactive container shell.
+- **How do I diagnose a module that fails to load?**
+  Run `pyet doctor <module>` to validate its `.copyet` schema, target `env_path`, provider availability, and Lmod dependencies without modifying your shell.
+
+---
+
+## 11. Command Cheat Sheet
 
 | Task | Command |
 | :--- | :--- |
@@ -308,10 +404,11 @@ pyet doctor --all
 | List modules / filter by tag | `pyet list` / `pyet list --tag gpu` |
 | Inspect module metadata | `pyet info <name[/ver]>` |
 | Load module (exact / default / shorthand) | `pyet load <name/ver>` / `pyet load <name>` / `pyet <name>` |
+| Arm container batch runner in TTY | `pyet load --batch <name[/ver]>` |
 | Show active / unload module | `pyet active` / `pyet unload` (`exit`, `quit`) |
 | Add / remove custom module dir | `pyet use <dir>` / `pyet unuse <dir>` |
-| Create new or adopt existing env/image | `pyet envcreate` |
+| Create new or adopt existing env/image | `pyet envcreate [flags]` |
 | Rename / set default / edit / delete | `pyet envmanage [rename\|set-default\|edit\|delete]` |
-| Load modules from Slurm script (OOD) | `pyet ss [script]` |
+| Diagnostics & module audit | `pyet doctor [mod \| --all]` |
+| Replay modules from Slurm script (OOD) | `pyet ss [script] [--dry-run]` |
 | Run container command in Slurm batch | `pyet-run <cmd> [args...]` |
-| Check providers & validate modules | `pyet doctor [mod \| --all]` |

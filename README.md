@@ -1,49 +1,70 @@
 # copyet
 
-**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash (≥ 4.4), Lmod-inspired lifecycle manager for Conda/Mamba/Micromamba environments, Python venvs, and Apptainer/Singularity containers on HPC clusters and Linux workstations.
+**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired lifecycle manager for **Conda/Mamba/Micromamba**, **Python venv**, and **Apptainer/Singularity** environments on HPC clusters and Linux workstations.
 
-Both **`copyet`** and its short alias **`pyet`** work identically.
+`v0.1.0` · [MIT License](LICENSE) · [User Guide](USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](ARCHITECTURE.md)
 
-- **Zero runtime dependencies** beyond Bash ≥ 4.4 and standard POSIX coreutils (no Python, `jq`, or `yq`).
-- **Declarative `.copyet` INI modules** parsed strictly as data (never `source`d or `eval`ed).
-- **Lmod-style discovery**: `COPYET_MODULEPATH`, `<name>/<version>`, `default` symlinks, `pyet use`/`unuse`, and `--tag` filtering.
-- **Exact rollback**: `pyet unload` (and mid-load failure rollback) strictly reverts only what `copyet` changed (`[deps]` Lmod, `PATH`, `[env]`, login-node thread limiter, `PS1`).
-- **HPC & Slurm-ready**: atomic `current -> releases/v<ver>` upgrades/rollbacks for shared NFS/stateless nodes, transparent `pyet-run` batch container runner (`srun`/`mpirun` compatible, zero non-standard `#SBATCH` flags), and `pyet ss` submit-script scanner.
+Both **`copyet`** and its short alias **`pyet`** work identically (with tab completion).
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for full design details and [USER_GUIDE.md](USER_GUIDE.md) for extended examples.
+---
+
+## Key Features
+
+- **Zero runtime dependencies**: Pure Bash (>= 4.4) + standard POSIX coreutils (no Python, `jq`, or `yq`).
+- **Safe declarative `.copyet` modules**: INI-style metadata parsed strictly as data — never `source`d or `eval`ed.
+- **Lmod-style discovery**: `COPYET_MODULEPATH`, `<name>/<version>` folders, `default` symlinks, `pyet use`/`unuse`, and `--tag` filtering.
+- **Exact rollback**: `pyet unload` (and mid-load failure recovery) reverts only what `copyet` changed (Lmod deps, `PATH`, `[env]`, login-node thread limits, `PS1`).
+- **HPC & Slurm-ready**: atomic `current -> releases/v<ver>` upgrades/rollbacks for shared NFS/stateless nodes, transparent `pyet-run` batch container runner (`srun`/`mpirun` compatible), auto NVIDIA (`--nv`) / AMD (`--rocm`) GPU detection, and `pyet ss` submit-script replay.
+
+*(Phase 1 supports Conda/Mamba/Micromamba, Python venv, and Apptainer/Singularity; Phase 2 reserves clean extension points for Docker, Podman, and `uv`.)*
+
+---
+
+## Requirements
+
+- **Shell**: Bash >= 4.4 (non-Bash shells and `scp`/`sftp`/`rsync` are safely ignored by `init/profile.sh`).
+- **OS**: Rocky Linux 9+ (primary HPC target), RHEL/AlmaLinux 9+, or Debian/Ubuntu (including WSL2).
+- **Optional runtimes**: Lmod, Slurm, Conda/Mamba/Micromamba, Python `venv`, and Apptainer/Singularity (auto-detected per host).
 
 ---
 
 ## Installation
 
-### Local (Single OS User / Workstation)
+Clone the repository or unpack a release tarball, then run `bin/copyet-install`.
+
+### Local (Single OS User / Workstation / Personal Override)
 
 ```bash
 ./bin/copyet-install install --local
 source ~/.bashrc
-pyet --version
+pyet --version && pyet doctor
 ```
+
+Installs under `~/.local/share/copyet` and writes a single fenced init block to `~/.bashrc`. If a global cluster install is also present, the local install cleanly takes priority while retaining visibility into global modules and site config.
 
 ### Global (Shared NFS / Stateless HPC Nodes)
 
 ```bash
-# Install
-sudo ./bin/copyet-install install --global --prefix /share/software/copyet
+# First-time install (creates releases/, current symlink, etc/copyet.conf, modules/, /etc/profile.d/copyet.sh)
+sudo ./bin/copyet-install install --global --prefix /opt/copyet
 
-# Staged canary QA + atomic cutover (or one-shot `update`)
-sudo ./bin/copyet-install stage --global --prefix /share/software/copyet
-source /share/software/copyet/releases/v<ver>/init/profile.sh && pyet doctor
-sudo ./bin/copyet-install activate --global --prefix /share/software/copyet <ver>
+# Zero-downtime staged canary QA + atomic cutover across all nodes
+sudo ./bin/copyet-install stage --global --prefix /opt/copyet
+source /opt/copyet/releases/v0.1.0/init/profile.sh && pyet doctor
+sudo ./bin/copyet-install activate --global --prefix /opt/copyet 0.1.0
 
-# Instant rollback / uninstall (keeps config & modules unless --purge is passed)
-sudo ./bin/copyet-install rollback --global --prefix /share/software/copyet <prev-ver>
-sudo ./bin/copyet-install uninstall --global --prefix /share/software/copyet
+# One-shot upgrade, instant rollback, or uninstall (preserves etc/ & modules/ unless --purge)
+sudo ./bin/copyet-install update --global --prefix /opt/copyet
+sudo ./bin/copyet-install rollback --global --prefix /opt/copyet <prev-ver>
+sudo ./bin/copyet-install uninstall --global --prefix /opt/copyet
 ```
+
+*(Replace `/opt/copyet` with your cluster's shared NFS software root, e.g., `/share/software/copyet`.)*
 
 ### Try Without Installing
 
 ```bash
-bash -c 'source ./init/profile.sh; pyet --version; pyet --help'
+bash -c 'source ./init/profile.sh; pyet --version; pyet doctor'
 ```
 
 ---
@@ -67,6 +88,8 @@ pyet unuse /path/to/team-modules
 
 # Create new or adopt existing env/image (interactive wizard or CLI flags)
 pyet envcreate
+pyet envcreate --mode create --type conda --name ml/py311 \
+  --python 3.11 --channel conda-forge --override-channels --set-default
 pyet envcreate --mode adopt --path ~/old-envs/exp01 --name exp/01
 
 # Manage versions, metadata, defaults, and cleanup
@@ -87,11 +110,11 @@ pyet ss [submit_script.slurm]
 #SBATCH --job-name=train
 #SBATCH --gres=gpu:1
 
-# Conda / Venv module: activate then run directly
+# Conda / Venv module: activate and run directly
 pyet load pytorch/2.4-cuda12.4
 python train.py
 
-# Container module: activate then wrap command with `pyet-run` (works with `srun`/`mpirun`)
+# Container module: activate and wrap with `pyet-run` (`srun`/`mpirun` compatible)
 # export COPYET_CONTAINER_FLAGS="--bind $PWD/data:/data"
 # pyet load pytorch-sif/2.4
 # srun pyet-run python train.py
@@ -101,14 +124,35 @@ python train.py
 
 ## Configuration
 
-Load order: **built-in defaults → `<prefix>/etc/copyet.conf` → `~/.config/copyet/copyet.conf` → environment overrides**. See [etc/copyet.conf.example](etc/copyet.conf.example) for all keys (login-node thread limiter, default env/image roots, and `APPTAINER_TMPDIR`/`APPTAINER_CACHEDIR` guardrails).
+Load order (later entries override earlier ones):
+**built-in defaults** -> **`<prefix>/etc/copyet.conf`** -> **`~/.config/copyet/copyet.conf`** -> **`COPYET_*` environment variables**.
+
+See [etc/copyet.conf.example](etc/copyet.conf.example) for all supported keys (login-node thread limiter, default env/image roots, and stateless-node `APPTAINER_TMPDIR`/`APPTAINER_CACHEDIR` guardrails).
 
 ---
 
-## Testing
+## Documentation
+
+| Document | Contents |
+| :--- | :--- |
+| [USER_GUIDE.md](USER_GUIDE.md) | End-to-end guide for users & cluster admins, `.copyet` schema reference, Slurm/OOD workflows, and troubleshooting |
+| [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Internal design, security model, and Phase 2 roadmap |
+| [etc/copyet.conf.example](etc/copyet.conf.example) | Annotated site/user configuration reference |
+
+---
+
+## Testing & Static Checks
 
 ```bash
 ./tests/run_tests.sh
+shellcheck bin/* init/* lib/*/*.sh share/container-shims/exit-shim.sh tests/*.sh
 ```
 
-Runs all self-contained Pure Bash test suites in isolated temp directories (no Lmod, Slurm, Conda, or Apptainer required locally).
+`./tests/run_tests.sh` runs all 8 self-contained Pure Bash test suites in isolated temp directories with zero external cluster dependencies.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
