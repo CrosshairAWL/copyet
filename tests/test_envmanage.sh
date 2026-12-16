@@ -380,8 +380,10 @@ EOF
     local sys_out
     sys_out="$(HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
         bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor")"
+    local cur_ver
+    cur_ver="$(tr -d '\r\n' < "$REPO_ROOT/VERSION")"
     assert_contains "$sys_out" "copyet doctor — System & Environment Diagnostics" "doctor prints diagnostics header"
-    assert_contains "$sys_out" "Version       : 0.1.0-dev" "doctor reports VERSION"
+    assert_contains "$sys_out" "Version       : ${cur_ver}" "doctor reports VERSION"
     assert_contains "$sys_out" "Detected Providers" "doctor reports detected providers"
 
     # Healthy single module -> exit 0

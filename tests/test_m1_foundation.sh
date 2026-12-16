@@ -4,6 +4,7 @@
 set -euo pipefail
 
 REPO_ROOT="${COPYET_TEST_REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
+CUR_VER="$(tr -d '\r\n' < "$REPO_ROOT/VERSION")"
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf -- "$TMP_ROOT"' EXIT
 
@@ -116,7 +117,7 @@ test_profile_init_and_export() {
     assert_contains "$check_out" "FN_PYET=yes" "pyet function defined"
     assert_contains "$check_out" "LEAK_INIT=no" "__copyet_profile_init cleaned up"
     assert_contains "$check_out" "BIN_COUNT=1" "PATH prepend is idempotent across re-source"
-    assert_contains "$check_out" "copyet v0.1.0-dev" "exported pyet works in non-login child shell"
+    assert_contains "$check_out" "copyet v${CUR_VER}" "exported pyet works in non-login child shell"
 }
 
 # --- 3. Dispatch, help, version, and unknown flags ---
@@ -124,7 +125,7 @@ test_profile_init_and_export() {
 test_cli_dispatch() {
     local ver_out help_out err_out rc
     ver_out="$(bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet -v")"
-    assert_contains "$ver_out" "copyet v0.1.0-dev" "pyet -v prints VERSION"
+    assert_contains "$ver_out" "copyet v${CUR_VER}" "pyet -v prints VERSION"
     assert_contains "$ver_out" "Install mode" "pyet -v shows install mode"
     assert_contains "$ver_out" "$REPO_ROOT" "pyet -v shows active root"
 
@@ -221,7 +222,7 @@ test_installer_local() {
     printf '# pre-existing bashrc line\nexport FOO=bar\n' > "$loc_rc"
 
     HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
-    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0-dev" "local install sets current symlink"
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${CUR_VER}" "local install sets current symlink"
     if [ -d "$loc_prefix/modules" ]; then pass "local install creates modules dir"; else fail "missing local modules dir"; fi
     if [ -d "$loc_prefix/modules-byadmin" ]; then pass "local install creates modules-byadmin dir"; else fail "missing modules-byadmin dir"; fi
 
@@ -235,27 +236,28 @@ test_installer_local() {
     local loc_ver
     loc_ver="$(HOME="$loc_home" bash --noprofile --norc -c "source '$loc_rc'; pyet --version")"
     assert_contains "$loc_ver" "Install mode  : local" "local install reports Install mode: local"
-    assert_contains "$loc_ver" "copyet v0.1.0-dev" "local install reports VERSION"
+    assert_contains "$loc_ver" "copyet v${CUR_VER}" "local install reports VERSION"
 
     # Simulate a second release for stage / activate / rollback tests
-    cp -R "$loc_prefix/app/releases/v0.1.0-dev" "$loc_prefix/app/releases/v0.1.0"
-    printf '0.1.0\n' > "$loc_prefix/app/releases/v0.1.0/VERSION"
+    local mock_next="9.9.0-test"
+    cp -R "$loc_prefix/app/releases/v${CUR_VER}" "$loc_prefix/app/releases/v${mock_next}"
+    printf '%s\n' "$mock_next" > "$loc_prefix/app/releases/v${mock_next}/VERSION"
 
-    # Stage current repo VERSION should NOT flip current when current points to v0.1.0
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" activate --local 0.1.0 >/dev/null
-    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0" "local activate switches current to v0.1.0"
+    # Stage current repo VERSION should NOT flip current when current points to v${mock_next}
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" activate --local "$mock_next" >/dev/null
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${mock_next}" "local activate switches current to v${mock_next}"
 
     HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" stage --local >/dev/null
-    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0" "local stage does not alter current symlink"
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${mock_next}" "local stage does not alter current symlink"
 
     # Canary source of staged release
     local canary_ver
-    canary_ver="$(HOME="$loc_home" bash --noprofile --norc -c "source '$loc_prefix/app/releases/v0.1.0-dev/init/profile.sh'; pyet -v")"
-    assert_contains "$canary_ver" "copyet v0.1.0-dev" "staged local release runs cleanly for canary QA"
+    canary_ver="$(HOME="$loc_home" bash --noprofile --norc -c "source '$loc_prefix/app/releases/v${CUR_VER}/init/profile.sh'; pyet -v")"
+    assert_contains "$canary_ver" "copyet v${CUR_VER}" "staged local release runs cleanly for canary QA"
 
-    # Rollback to v0.1.0-dev
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" rollback --local v0.1.0-dev >/dev/null
-    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0-dev" "local rollback flips current symlink"
+    # Rollback to v${CUR_VER}
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" rollback --local "v${CUR_VER}" >/dev/null
+    assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${CUR_VER}" "local rollback flips current symlink"
 
     # Create user data to confirm non-purge uninstall preserves it
     printf 'user module\n' > "$loc_prefix/modules/sample.copyet"
@@ -285,7 +287,7 @@ test_installer_global_and_override() {
     mkdir -p "$loc_home"
 
     "$REPO_ROOT/bin/copyet-install" install --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
-    assert_eq "$(readlink "$glob_prefix/current")" "releases/v0.1.0-dev" "global install sets current symlink"
+    assert_eq "$(readlink "$glob_prefix/current")" "releases/v${CUR_VER}" "global install sets current symlink"
     if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global install initializes etc/copyet.conf"; else fail "missing global copyet.conf"; fi
     if [ -d "$glob_prefix/modules/core" ]; then pass "global install creates modules/core"; else fail "missing modules/core"; fi
     if [ -f "$glob_profile" ]; then pass "global install writes profile.d shim"; else fail "missing profile.d shim"; fi
