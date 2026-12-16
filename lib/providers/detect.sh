@@ -631,3 +631,230 @@ __copyet_detect_adopt_target() {
     __COPYET_ADOPT_HINT="Could not identify '${target}' as a Conda env, Python venv, or Apptainer image"
     return 1
 }
+
+# --- Bounded Unmanaged Target Discovery (for `pyet create` adopt picker) ---
+
+__copyet_detect_canon_path() {
+    local p="$1"
+    local c=""
+    if c="$(readlink -f -- "$p" 2>/dev/null)" && [ -n "$c" ]; then
+        printf '%s' "$c"
+    else
+        printf '%s' "$p"
+    fi
+}
+
+__copyet_detect_collect_managed_paths() {
+    local extra_root="${1:-}"
+    local roots=() r="" f="" c=""
+
+    __COPYET_MANAGED_CANON=()
+
+    if declare -F __copyet_registry_build_modulepath >/dev/null 2>&1; then
+        __copyet_registry_build_modulepath
+        if [ "${#__COPYET_MODULE_ROOTS[@]}" -gt 0 ]; then
+            roots=("${__COPYET_MODULE_ROOTS[@]}")
+        fi
+    fi
+
+    if [ -n "$extra_root" ]; then
+        local root_seen=0 existing=""
+        if [ "${#roots[@]}" -gt 0 ]; then
+            for existing in "${roots[@]}"; do
+                if [ "$existing" = "$extra_root" ]; then
+                    root_seen=1
+                    break
+                fi
+            done
+        fi
+        [ "$root_seen" -eq 0 ] && roots+=("$extra_root")
+    fi
+
+    if [ "${#roots[@]}" -eq 0 ] || ! declare -F __copyet_registry_scan_root >/dev/null 2>&1 || ! declare -F __copyet_mod_read >/dev/null 2>&1; then
+        return 0
+    fi
+
+    for r in "${roots[@]}"; do
+        [ -d "$r" ] || continue
+        __copyet_registry_scan_root "$r" >/dev/null 2>&1 || continue
+        if [ "${#__COPYET_SCAN_FILES[@]}" -gt 0 ]; then
+            for f in "${__COPYET_SCAN_FILES[@]}"; do
+                if __copyet_mod_read "$f" 2>/dev/null && [ -n "${__COPYET_MOD_ENV_PATH:-}" ]; then
+                    c="$(__copyet_detect_canon_path "$__COPYET_MOD_ENV_PATH")"
+                    __COPYET_MANAGED_CANON+=("$c")
+                fi
+            done
+        fi
+    done
+    return 0
+}
+
+__copyet_detect_add_unmanaged() {
+    local cand_path="$1"
+    local cand_type="$2"
+    local canon="" item=""
+
+    [ -e "$cand_path" ] || return 0
+    canon="$(__copyet_detect_canon_path "$cand_path")"
+
+    if [ "${#__COPYET_UNMANAGED_CANON[@]}" -gt 0 ]; then
+        for item in "${__COPYET_UNMANAGED_CANON[@]}"; do
+            [ "$item" = "$canon" ] && return 0
+        done
+    fi
+
+    if [ "${#__COPYET_MANAGED_CANON[@]}" -gt 0 ]; then
+        for item in "${__COPYET_MANAGED_CANON[@]}"; do
+            if [ "$item" = "$canon" ]; then
+                __COPYET_UNMANAGED_MANAGED_COUNT=$((__COPYET_UNMANAGED_MANAGED_COUNT + 1))
+                return 0
+            fi
+        done
+    fi
+
+    __COPYET_UNMANAGED_PATHS+=("$cand_path")
+    __COPYET_UNMANAGED_TYPES+=("$cand_type")
+    __COPYET_UNMANAGED_CANON+=("$canon")
+}
+
+# Bounded, shallow scan for unmanaged Conda/Mamba/Micromamba and Python venv envs.
+# Populates __COPYET_UNMANAGED_PATHS, __COPYET_UNMANAGED_TYPES, __COPYET_UNMANAGED_MANAGED_COUNT.
+__copyet_detect_unmanaged_python() {
+    local extra_mod_root="${1:-}"
+    local home_val="${HOME:-}"
+    local base="" d="" line="" trimmed=""
+
+    __COPYET_UNMANAGED_PATHS=()
+    __COPYET_UNMANAGED_TYPES=()
+    __COPYET_UNMANAGED_CANON=()
+    __COPYET_UNMANAGED_MANAGED_COUNT=0
+
+    __copyet_detect_collect_managed_paths "$extra_mod_root"
+
+    # 1. Conda environments registered in ~/.conda/environments.txt (fast file read)
+    if [ -n "$home_val" ] && [ -r "${home_val}/.conda/environments.txt" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            trimmed="${line#"${line%%[![:space:]]*}"}"
+            trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+            [ -n "$trimmed" ] || continue
+            case "$trimmed" in
+                \#*) continue ;;
+            esac
+            [ -d "${trimmed}/conda-meta" ] || continue
+            # Skip base Conda/Mamba/Miniforge installation roots themselves
+            if [ -x "${trimmed}/condabin/conda" ] || [ -r "${trimmed}/etc/profile.d/conda.sh" ] || [ -x "${trimmed}/bin/conda" ]; then
+                continue
+            fi
+            __copyet_detect_add_unmanaged "$trimmed" "conda"
+        done < "${home_val}/.conda/environments.txt"
+    fi
+
+    # 2. Shallow 1-level scan of standard Conda env directories
+    local conda_bases=()
+    [ -n "${__COPYET_CFG_DEFAULT_CONDA_ENV_DIR:-}" ] && conda_bases+=("$__COPYET_CFG_DEFAULT_CONDA_ENV_DIR")
+    [ -n "${__COPYET_CFG_DEFAULT_ENV_DIR:-}" ] && conda_bases+=("$__COPYET_CFG_DEFAULT_ENV_DIR")
+    if [ -n "$home_val" ]; then
+        conda_bases+=(
+            "${home_val}/.conda/envs"
+            "${home_val}/miniforge3/envs"
+            "${home_val}/miniconda3/envs"
+            "${home_val}/anaconda3/envs"
+            "${home_val}/mambaforge/envs"
+            "${home_val}/micromamba/envs"
+        )
+    fi
+
+    for base in "${conda_bases[@]}"; do
+        [ -d "$base" ] || continue
+        for d in "${base}"/*; do
+            [ -d "$d" ] || continue
+            if [ -d "${d}/conda-meta" ]; then
+                __copyet_detect_add_unmanaged "$d" "conda"
+            fi
+        done
+    done
+
+    # 3. Shallow 1-level scan of standard Python venv directories + CWD
+    local venv_bases=()
+    [ -n "${__COPYET_CFG_DEFAULT_ENV_DIR:-}" ] && venv_bases+=("$__COPYET_CFG_DEFAULT_ENV_DIR")
+    if [ -n "$home_val" ]; then
+        venv_bases+=(
+            "${home_val}/venvs"
+            "${home_val}/.venvs"
+            "${home_val}/.virtualenvs"
+            "${home_val}"
+        )
+    fi
+
+    for base in "${venv_bases[@]}"; do
+        [ -d "$base" ] || continue
+        for d in "${base}"/*; do
+            [ -d "$d" ] || continue
+            if [ -f "${d}/pyvenv.cfg" ] && [ ! -d "${d}/conda-meta" ]; then
+                __copyet_detect_add_unmanaged "$d" "venv"
+            fi
+        done
+    done
+
+    # Check current directory (.venv and immediate subdirs with pyvenv.cfg)
+    local cwd_path=""
+    cwd_path="$(pwd -L 2>/dev/null || pwd)"
+    if [ -d "${cwd_path}/.venv" ] && [ -f "${cwd_path}/.venv/pyvenv.cfg" ]; then
+        __copyet_detect_add_unmanaged "${cwd_path}/.venv" "venv"
+    fi
+    for d in "${cwd_path}"/*; do
+        [ -d "$d" ] || continue
+        if [ -f "${d}/pyvenv.cfg" ] && [ ! -d "${d}/conda-meta" ]; then
+            __copyet_detect_add_unmanaged "$d" "venv"
+        fi
+    done
+
+    return 0
+}
+
+# Bounded, shallow scan for unmanaged Apptainer/Singularity .sif files & sandboxes.
+# Populates __COPYET_UNMANAGED_PATHS, __COPYET_UNMANAGED_TYPES, __COPYET_UNMANAGED_MANAGED_COUNT.
+__copyet_detect_unmanaged_containers() {
+    local extra_mod_root="${1:-}"
+    local home_val="${HOME:-}"
+    local base="" f="" d="" cwd_path=""
+
+    __COPYET_UNMANAGED_PATHS=()
+    __COPYET_UNMANAGED_TYPES=()
+    __COPYET_UNMANAGED_CANON=()
+    __COPYET_UNMANAGED_MANAGED_COUNT=0
+
+    __copyet_detect_collect_managed_paths "$extra_mod_root"
+
+    cwd_path="$(pwd -L 2>/dev/null || pwd)"
+    local img_bases=()
+    [ -n "${__COPYET_CFG_DEFAULT_IMAGE_DIR:-}" ] && img_bases+=("$__COPYET_CFG_DEFAULT_IMAGE_DIR")
+    if [ -n "$home_val" ]; then
+        img_bases+=(
+            "${home_val}/containers"
+            "${home_val}/images"
+            "${home_val}/apptainer"
+            "${home_val}/singularity"
+        )
+    fi
+    img_bases+=("$cwd_path")
+
+    for base in "${img_bases[@]}"; do
+        [ -d "$base" ] || continue
+        for f in "${base}"/*.sif "${base}"/*.simg; do
+            [ -f "$f" ] || continue
+            if __copyet_detect_is_sif_file "$f"; then
+                __copyet_detect_add_unmanaged "$f" "apptainer"
+            fi
+        done
+        for d in "${base}"/*; do
+            [ -d "$d" ] || continue
+            if [ -d "${d}/.singularity.d" ] || [ -f "${d}/singularity" ]; then
+                __copyet_detect_add_unmanaged "$d" "apptainer"
+            fi
+        done
+    done
+
+    return 0
+}

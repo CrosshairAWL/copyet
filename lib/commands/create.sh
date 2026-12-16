@@ -388,11 +388,68 @@ __copyet_cmd_create() {
         fi
 
         if [ "$mode" = "adopt" ]; then
-            printf '\n'
+            local adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+            if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+                local adopt_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
+                adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${adopt_cat}"
+            fi
+
             if [ "$domain" = "python" ]; then
-                __copyet_ui_read target_path "Path to existing Python env directory: " 1 || return 1
+                __copyet_detect_unmanaged_python "$adopt_mod_root"
             else
-                __copyet_ui_read target_path "Path to existing container image (.sif or sandbox): " 1 || return 1
+                __copyet_detect_unmanaged_containers "$adopt_mod_root"
+            fi
+
+            printf '\n'
+            if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
+                if [ "$domain" = "python" ]; then
+                    __copyet_ui_header "Unmanaged Python environments found:"
+                else
+                    __copyet_ui_header "Unmanaged container images found:"
+                fi
+
+                local u_idx=0 u_limit="${#__COPYET_UNMANAGED_PATHS[@]}"
+                [ "$u_limit" -gt 30 ] && u_limit=30
+                for ((u_idx = 0; u_idx < u_limit; u_idx++)); do
+                    local u_disp="${__COPYET_UNMANAGED_PATHS[$u_idx]}"
+                    if [ -n "${HOME:-}" ] && [[ "$u_disp" == "${HOME}/"* ]]; then
+                        local tilde='~'
+                        u_disp="${tilde}/${u_disp#"${HOME}/"}"
+                    fi
+                    __copyet_ui_info "($((u_idx + 1))) ${u_disp}  [${__COPYET_UNMANAGED_TYPES[$u_idx]}]"
+                done
+                if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$u_limit" ]; then
+                    __copyet_ui_info "... showing ${u_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter path manually for others)"
+                fi
+                __copyet_ui_info "(0) Enter custom path manually"
+
+                local adopt_sel=""
+                printf '\n'
+                __copyet_ui_read adopt_sel "Select target [0-${u_limit}] (or type path): " 1 || return 1
+                adopt_sel="$(__copyet_mod_trim "$adopt_sel")"
+
+                if [ "$adopt_sel" = "0" ] || [ -z "$adopt_sel" ]; then
+                    printf '\n'
+                    if [ "$domain" = "python" ]; then
+                        __copyet_ui_read target_path "Path to existing Python env directory: " 1 || return 1
+                    else
+                        __copyet_ui_read target_path "Path to existing container image (.sif or sandbox): " 1 || return 1
+                    fi
+                elif [[ "$adopt_sel" =~ ^[0-9]+$ ]] && [ "$adopt_sel" -ge 1 ] && [ "$adopt_sel" -le "$u_limit" ]; then
+                    target_path="${__COPYET_UNMANAGED_PATHS[$((adopt_sel - 1))]}"
+                else
+                    target_path="$adopt_sel"
+                fi
+            else
+                if [ "$domain" = "python" ]; then
+                    __copyet_ui_info "No unmanaged Python environments detected in standard folders."
+                    printf '\n'
+                    __copyet_ui_read target_path "Path to existing Python env directory: " 1 || return 1
+                else
+                    __copyet_ui_info "No unmanaged container images detected in standard folders."
+                    printf '\n'
+                    __copyet_ui_read target_path "Path to existing container image (.sif or sandbox): " 1 || return 1
+                fi
             fi
             target_path="$(__copyet_mod_trim "$target_path")"
             if [ -z "$target_path" ]; then

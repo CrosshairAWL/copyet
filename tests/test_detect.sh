@@ -395,6 +395,58 @@ test_create_interactive_wizard() {
     else
         fail "ToS recovery failed to create env"
     fi
+
+    # Unmanaged Python & container discovery + numbered adopt picker
+    mkdir -p "${FIX_HOME}/.conda/envs/unmanaged_conda/conda-meta"
+    printf '# cmd: %s/miniforge3/bin/mamba create -n unmanaged_conda python=3.11\n' "$FIX_HOME" \
+        > "${FIX_HOME}/.conda/envs/unmanaged_conda/conda-meta/history"
+    mkdir -p "${FIX_HOME}/.conda"
+    printf '%s/miniforge3\n%s/.conda/envs/unmanaged_conda\n' "$FIX_HOME" "$FIX_HOME" \
+        > "${FIX_HOME}/.conda/environments.txt"
+    mkdir -p "${FIX_HOME}/venvs/unmanaged_venv/bin"
+    printf 'home = /usr/bin\nversion = 3.12.1\n' > "${FIX_HOME}/venvs/unmanaged_venv/pyvenv.cfg"
+    : > "${FIX_HOME}/venvs/unmanaged_venv/bin/activate"
+
+    local pick_py_out
+    pick_py_out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '1\n3\n1\ny\nadopted-unmanaged/1.0\nml\nPicked from list\ny\n' | pyet --no-color create
+        " 2>&1)"
+    local tilde='~'
+    assert_contains "$pick_py_out" "Unmanaged Python environments found:" "adopt lists unmanaged Python environments"
+    assert_contains "$pick_py_out" "${tilde}/.conda/envs/unmanaged_conda  [conda]" "adopt picker includes unmanaged Conda env"
+    assert_contains "$pick_py_out" "${tilde}/venvs/unmanaged_venv  [venv]" "adopt picker includes unmanaged Python venv"
+    assert_contains "$pick_py_out" "(0) Enter custom path manually" "adopt picker offers manual path fallback"
+    if [[ "$pick_py_out" != *"wizconda_1.0"* ]] && [[ "$pick_py_out" != *"${tilde}/miniforge3  [conda]"* ]]; then
+        pass "adopt picker filters out already-managed envs and base Conda root"
+    else
+        fail "adopt picker leaked managed env or base root: $pick_py_out"
+    fi
+    if [ -f "${FIX_HOME}/.local/share/copyet/modules/adopted-unmanaged/1.0.copyet" ]; then
+        pass "selecting numbered unmanaged Python env created module"
+    else
+        fail "selecting numbered unmanaged Python env did not write module"
+    fi
+
+    # Unmanaged container (.sif) discovery + numbered adopt picker
+    mkdir -p "${FIX_HOME}/containers"
+    printf '#!/usr/bin/env run-singularity\nSIF_MAGIC_PAYLOAD\n' > "${FIX_HOME}/containers/unmanaged_tf.sif"
+    local pick_img_out
+    pick_img_out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n2\n1\ny\ntf-adopted/1.0\ngpu\nAdopted SIF\ny\n' | pyet --no-color create
+        " 2>&1)"
+    assert_contains "$pick_img_out" "Unmanaged container images found:" "container adopt lists unmanaged .sif files"
+    assert_contains "$pick_img_out" "${tilde}/containers/unmanaged_tf.sif  [apptainer]" "container adopt picker includes unmanaged .sif"
+    if [ -f "${FIX_HOME}/.local/share/copyet/modules/tf-adopted/1.0.copyet" ]; then
+        pass "selecting numbered unmanaged .sif created module"
+    else
+        fail "selecting numbered unmanaged .sif did not write module"
+    fi
 }
 
 # --- Run All ---
