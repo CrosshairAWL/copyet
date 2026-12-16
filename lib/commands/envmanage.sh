@@ -525,8 +525,8 @@ __copyet_envmanage_edit() {
                 if [ "${#__COPYET_MOD_ENV_KEYS[@]}" -gt 0 ]; then
                     for idx in "${!__COPYET_MOD_ENV_KEYS[@]}"; do
                         if [ "${__COPYET_MOD_ENV_KEYS[$idx]}" = "$k" ]; then
-                            __COPYET_MOD_ENV_RAW_VALS[$idx]="$v"
-                            __COPYET_MOD_ENV_VALS[$idx]="$v"
+                            __COPYET_MOD_ENV_RAW_VALS[idx]="$v"
+                            __COPYET_MOD_ENV_VALS[idx]="$v"
                             replaced=1
                             break
                         fi

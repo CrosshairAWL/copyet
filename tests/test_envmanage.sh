@@ -190,9 +190,16 @@ test_envmanage_rename_and_default() {
         pyet --no-color envmanage rename myml myml/v1 --rename-target
     " 2>"$TMP_ROOT/r_venv.err")"
     err="$(cat "$TMP_ROOT/r_venv.err")"
-    [ -f "$USER_MODS/myml/v1.copyet" ] && [ ! -e "$USER_MODS/myml.copyet" ] \
-        && pass "flat module promoted to versioned myml/v1 cleanly" || fail "flat->versioned promotion failed"
-    [ -d "$VENV_1" ] && pass "Venv target directory was NOT moved" || fail "Venv dir moved unexpectedly"
+    if [ -f "$USER_MODS/myml/v1.copyet" ] && [ ! -e "$USER_MODS/myml.copyet" ]; then
+        pass "flat module promoted to versioned myml/v1 cleanly"
+    else
+        fail "flat->versioned promotion failed"
+    fi
+    if [ -d "$VENV_1" ]; then
+        pass "Venv target directory was NOT moved"
+    else
+        fail "Venv dir moved unexpectedly"
+    fi
     assert_contains "$err" "Refusing to move Python venv directory" "warns clearly when refusing Venv target move"
 
     # Rename versioned default pytorch/2.4 -> pytorch/2.4-cu124 (default symlink must auto-update!)
@@ -223,8 +230,11 @@ test_envmanage_rename_and_default() {
         pyet --no-color envmanage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target >/dev/null
     " 2>"$TMP_ROOT/r_sif.err"
     assert_contains "$(cat "$TMP_ROOT/r_sif.err")" "also reference" "warns about shared target before renaming .sif"
-    [ -f "$IMGS_DIR/bio_blast-2.15.0.sif" ] && [ ! -e "$SIF_1" ] \
-        && pass "Apptainer --rename-target moved .sif file" || fail "Apptainer .sif move failed"
+    if [ -f "$IMGS_DIR/bio_blast-2.15.0.sif" ] && [ ! -e "$SIF_1" ]; then
+        pass "Apptainer --rename-target moved .sif file"
+    else
+        fail "Apptainer .sif move failed"
+    fi
     assert_contains "$(cat "$USER_MODS/bio/blast-2.15.0.copyet")" "env_path = ${IMGS_DIR}/bio_blast-2.15.0.sif" "updated env_path in renamed Apptainer .copyet"
 
     # Conda --rename-target -y warns and invokes conda rename
@@ -233,7 +243,11 @@ test_envmanage_rename_and_default() {
         pyet --no-color envmanage rename pytorch/2.4-cu124 pytorch/2.4-final --rename-target -y >/dev/null
     " 2>"$TMP_ROOT/r_conda.err"
     assert_contains "$(cat "$TMP_ROOT/r_conda.err")" "2x disk" "Conda --rename-target prints explicit slow/2x disk warning"
-    [ -d "$ENVS_DIR/pytorch_2.4-final/conda-meta" ] && pass "Conda --rename-target moved env via conda rename" || fail "Conda target rename failed"
+    if [ -d "$ENVS_DIR/pytorch_2.4-final/conda-meta" ]; then
+        pass "Conda --rename-target moved env via conda rename"
+    else
+        fail "Conda target rename failed"
+    fi
     assert_contains "$(cat "$USER_MODS/pytorch/2.4-final.copyet")" "env_path = ${ENVS_DIR}/pytorch_2.4-final" "updated env_path in renamed Conda .copyet"
 }
 
@@ -284,23 +298,43 @@ test_envmanage_delete() {
         source '$REPO_ROOT/init/profile.sh'
         pyet --no-color envmanage delete myml/v1 --module-only -y >/dev/null
     "
-    [ ! -e "$USER_MODS/myml" ] && pass "delete removes empty <name>/ folder" || fail "left empty myml/ folder"
-    [ -d "$VENV_1" ] && pass "delete --module-only preserves underlying venv" || fail "deleted venv unexpectedly"
+    if [ ! -e "$USER_MODS/myml" ]; then
+        pass "delete removes empty <name>/ folder"
+    else
+        fail "left empty myml/ folder"
+    fi
+    if [ -d "$VENV_1" ]; then
+        pass "delete --module-only preserves underlying venv"
+    else
+        fail "deleted venv unexpectedly"
+    fi
 
     # Delete pytorch/2.3 (which is currently default!) -> dangling default symlink must be cleaned up
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
         pyet --no-color envmanage delete pytorch/2.3 --module-only -y >/dev/null
     "
-    [ ! -L "$USER_MODS/pytorch/default" ] && pass "delete removes dangling default symlink" || fail "left dangling default symlink"
+    if [ ! -L "$USER_MODS/pytorch/default" ]; then
+        pass "delete removes dangling default symlink"
+    else
+        fail "left dangling default symlink"
+    fi
 
     # Delete pytorch/2.4-final --delete-target -y -> removes module, empty pytorch/ dir, AND Conda env
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
         pyet --no-color envmanage delete pytorch/2.4-final --delete-target -y >/dev/null
     "
-    [ ! -e "$USER_MODS/pytorch" ] && pass "delete removes empty pytorch/ dir after last version removed" || fail "pytorch/ dir remained"
-    [ ! -e "$ENVS_DIR/pytorch_2.4-final" ] && pass "delete --delete-target removes underlying Conda env" || fail "Conda env remained"
+    if [ ! -e "$USER_MODS/pytorch" ]; then
+        pass "delete removes empty pytorch/ dir after last version removed"
+    else
+        fail "pytorch/ dir remained"
+    fi
+    if [ ! -e "$ENVS_DIR/pytorch_2.4-final" ]; then
+        pass "delete --delete-target removes underlying Conda env"
+    else
+        fail "Conda env remained"
+    fi
 }
 
 # --- 4. doctor (system report, single module, --all audit) ---
@@ -351,9 +385,12 @@ EOF
     assert_contains "$sys_out" "Detected Providers" "doctor reports detected providers"
 
     # Healthy single module -> exit 0
-    HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
-        bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor good/1.0 >/dev/null" \
-        && pass "doctor good/1.0 returns 0 for valid module" || fail "doctor failed on healthy module"
+    if HOME="$FIX_HOME" COPYET_MODULEPATH="$doc_mods" \
+        bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor good/1.0 >/dev/null"; then
+        pass "doctor good/1.0 returns 0 for valid module"
+    else
+        fail "doctor failed on healthy module"
+    fi
 
     # Broken single module -> exit 1 with clear diagnostics
     local bad_out rc=0

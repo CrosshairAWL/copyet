@@ -222,8 +222,8 @@ test_installer_local() {
 
     HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
     assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v0.1.0-dev" "local install sets current symlink"
-    [ -d "$loc_prefix/modules" ] && pass "local install creates modules dir" || fail "missing local modules dir"
-    [ -d "$loc_prefix/modules-byadmin" ] && pass "local install creates modules-byadmin dir" || fail "missing modules-byadmin dir"
+    if [ -d "$loc_prefix/modules" ]; then pass "local install creates modules dir"; else fail "missing local modules dir"; fi
+    if [ -d "$loc_prefix/modules-byadmin" ]; then pass "local install creates modules-byadmin dir"; else fail "missing modules-byadmin dir"; fi
 
     # Idempotent re-install must not duplicate fenced block
     HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
@@ -263,16 +263,16 @@ test_installer_local() {
     printf 'COPYET_COLOR=0\n' > "$loc_home/.config/copyet/copyet.conf"
 
     HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" uninstall --local --bashrc "$loc_rc" >/dev/null
-    [ ! -e "$loc_prefix/app" ] && pass "local uninstall removes app/" || fail "local uninstall left app/"
-    [ -f "$loc_prefix/modules/sample.copyet" ] && pass "local uninstall preserves modules/" || fail "local uninstall wiped modules/"
-    [ -f "$loc_home/.config/copyet/copyet.conf" ] && pass "local uninstall preserves copyet.conf" || fail "local uninstall wiped copyet.conf"
+    if [ ! -e "$loc_prefix/app" ]; then pass "local uninstall removes app/"; else fail "local uninstall left app/"; fi
+    if [ -f "$loc_prefix/modules/sample.copyet" ]; then pass "local uninstall preserves modules/"; else fail "local uninstall wiped modules/"; fi
+    if [ -f "$loc_home/.config/copyet/copyet.conf" ]; then pass "local uninstall preserves copyet.conf"; else fail "local uninstall wiped copyet.conf"; fi
     assert_not_contains "$(cat "$loc_rc")" "# >>> copyet init >>>" "local uninstall removes fenced bashrc block"
     assert_contains "$(cat "$loc_rc")" "export FOO=bar" "local uninstall preserves existing bashrc content"
 
     # Purge removes modules and config
     HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" uninstall --local --bashrc "$loc_rc" --purge >/dev/null
-    [ ! -e "$loc_prefix/modules" ] && pass "local uninstall --purge removes modules/" || fail "purge left modules/"
-    [ ! -e "$loc_home/.config/copyet/copyet.conf" ] && pass "local uninstall --purge removes copyet.conf" || fail "purge left copyet.conf"
+    if [ ! -e "$loc_prefix/modules" ]; then pass "local uninstall --purge removes modules/"; else fail "purge left modules/"; fi
+    if [ ! -e "$loc_home/.config/copyet/copyet.conf" ]; then pass "local uninstall --purge removes copyet.conf"; else fail "purge left copyet.conf"; fi
 }
 
 # --- 6. copyet-install --global & local-over-global coexistence ---
@@ -286,9 +286,9 @@ test_installer_global_and_override() {
 
     "$REPO_ROOT/bin/copyet-install" install --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
     assert_eq "$(readlink "$glob_prefix/current")" "releases/v0.1.0-dev" "global install sets current symlink"
-    [ -f "$glob_prefix/etc/copyet.conf" ] && pass "global install initializes etc/copyet.conf" || fail "missing global copyet.conf"
-    [ -d "$glob_prefix/modules/core" ] && pass "global install creates modules/core" || fail "missing modules/core"
-    [ -f "$glob_profile" ] && pass "global install writes profile.d shim" || fail "missing profile.d shim"
+    if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global install initializes etc/copyet.conf"; else fail "missing global copyet.conf"; fi
+    if [ -d "$glob_prefix/modules/core" ]; then pass "global install creates modules/core"; else fail "missing modules/core"; fi
+    if [ -f "$glob_profile" ]; then pass "global install writes profile.d shim"; else fail "missing profile.d shim"; fi
 
     # Site config must NOT be overwritten on update
     printf 'COPYET_ADMIN_CONTACT="custom@cluster.local"\n' > "$glob_prefix/etc/copyet.conf"
@@ -321,15 +321,15 @@ test_installer_global_and_override() {
 
     # Global uninstall preserves etc/ and modules/ unless --purge
     "$REPO_ROOT/bin/copyet-install" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
-    [ ! -e "$glob_profile" ] && pass "global uninstall removes profile.d shim" || fail "profile.d shim remained"
-    [ ! -e "$glob_prefix/releases" ] && pass "global uninstall removes releases/" || fail "releases/ remained"
-    [ -f "$glob_prefix/etc/copyet.conf" ] && pass "global uninstall preserves etc/copyet.conf" || fail "etc/copyet.conf wiped"
-    [ -d "$glob_prefix/modules/core" ] && pass "global uninstall preserves modules/" || fail "modules/ wiped"
+    if [ ! -e "$glob_profile" ]; then pass "global uninstall removes profile.d shim"; else fail "profile.d shim remained"; fi
+    if [ ! -e "$glob_prefix/releases" ]; then pass "global uninstall removes releases/"; else fail "releases/ remained"; fi
+    if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global uninstall preserves etc/copyet.conf"; else fail "etc/copyet.conf wiped"; fi
+    if [ -d "$glob_prefix/modules/core" ]; then pass "global uninstall preserves modules/"; else fail "modules/ wiped"; fi
 
     "$REPO_ROOT/bin/copyet-install" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" --purge >/dev/null
-    [ ! -e "$glob_prefix/etc" ] && pass "global uninstall --purge removes etc/" || fail "purge left etc/"
-    [ ! -e "$glob_prefix/modules" ] && pass "global uninstall --purge removes modules/" || fail "purge left modules/"
-    [ -d "$glob_prefix/envs" ] && pass "global uninstall --purge preserves envs/" || fail "purge wiped envs/"
+    if [ ! -e "$glob_prefix/etc" ]; then pass "global uninstall --purge removes etc/"; else fail "purge left etc/"; fi
+    if [ ! -e "$glob_prefix/modules" ]; then pass "global uninstall --purge removes modules/"; else fail "purge left modules/"; fi
+    if [ -d "$glob_prefix/envs" ]; then pass "global uninstall --purge preserves envs/"; else fail "purge wiped envs/"; fi
 }
 
 # --- Run All ---

@@ -61,9 +61,9 @@ __copyet_complete_list_tags() {
     local root="${COPYET_ROOT:-}"
     local r="" f="" t=""
 
-    [ -n "$root" ] && declare -F __copyet_registry_get_roots >/dev/null 2>&1 || {
+    if [ -z "$root" ] || ! declare -F __copyet_registry_get_roots >/dev/null 2>&1; then
         __copyet_complete_list_modules "all" >/dev/null
-    }
+    fi
     declare -F __copyet_registry_get_roots >/dev/null 2>&1 || return 0
     __copyet_registry_get_roots >/dev/null 2>&1 || return 0
 

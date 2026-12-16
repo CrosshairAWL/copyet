@@ -118,7 +118,7 @@ __copyet_config_parse_file() {
             val="${val//\$COPYET_PREFIX/$prefix_val}"
             if [ "$val" = "~" ]; then
                 val="$home_val"
-            elif [[ "$val" == "~/"* ]]; then
+            elif [[ "$val" == \~/* ]]; then
                 val="${home_val}/${val#\~/}"
             fi
         fi

@@ -280,13 +280,29 @@ test_envcreate_cli() {
 
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet" "envcreate created versioned Conda module"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/pytorch/default")" "2.4-cuda12.4.copyet" "envcreate --set-default created default symlink"
-    [ -d "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta" ] && pass "envcreate built Conda env in default COPYET_DEFAULT_ENV_DIR" || fail "missing created Conda env"
+    if [ -d "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta" ]; then
+        pass "envcreate built Conda env in default COPYET_DEFAULT_ENV_DIR"
+    else
+        fail "missing created Conda env"
+    fi
     assert_contains "$(cat "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta/history")" "--override-channels -c conda-forge" "envcreate forwards --override-channels and --channel to conda create"
     assert_contains "$out" "Lmod deps     : CUDA/12.4.0" "generated .copyet parses cleanly in pyet info"
-    [ -f "${FIX_HOME}/copyet-envs/tools_postproc/pyvenv.cfg" ] && pass "envcreate built Python venv in default dir" || fail "missing created venv"
-    [ -f "${FIX_HOME}/copyet-images/bio_blast-2.15.sif" ] && pass "envcreate pulled Apptainer .sif into default image dir" || fail "missing pulled sif"
+    if [ -f "${FIX_HOME}/copyet-envs/tools_postproc/pyvenv.cfg" ]; then
+        pass "envcreate built Python venv in default dir"
+    else
+        fail "missing created venv"
+    fi
+    if [ -f "${FIX_HOME}/copyet-images/bio_blast-2.15.sif" ]; then
+        pass "envcreate pulled Apptainer .sif into default image dir"
+    else
+        fail "missing pulled sif"
+    fi
     assert_contains "$(cat "${FIX_HOME}/copyet-images/bio_blast-2.15.sif")" "TMP=${TMP_ROOT}/app_tmp" "Apptainer pull respected COPYET_APPTAINER_TMPDIR guardrail"
-    [ -f "${GLOBAL_PREFIX}/modules/bio/alphafold/2.3.2.copyet" ] && pass "envcreate --global bio wrote module into global bio category" || fail "missing global bio module"
+    if [ -f "${GLOBAL_PREFIX}/modules/bio/alphafold/2.3.2.copyet" ]; then
+        pass "envcreate --global bio wrote module into global bio category"
+    else
+        fail "missing global bio module"
+    fi
     assert_eq "$(readlink "${GLOBAL_PREFIX}/modules/bio/alphafold/default")" "2.3.2.copyet" "envcreate --global --set-default created global default symlink"
     assert_contains "$out" "RES_RC=2" "envcreate rejects reserved CLI subcommand name 'list'"
     assert_contains "$out" "COL_RC=1" "envcreate rejects flat + versioned folder collision"

@@ -10,7 +10,7 @@ __copyet_registry_norm_dir() {
 
     if [ "$d" = "~" ]; then
         d="$home_val"
-    elif [[ "$d" == "~/"* ]]; then
+    elif [[ "$d" == \~/* ]]; then
         d="${home_val}/${d#\~/}"
     fi
 

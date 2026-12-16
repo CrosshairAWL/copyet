@@ -10,7 +10,7 @@ __copyet_python_provider_expand_path() {
     p="${p//\$HOME/$home_val}"
     if [ "$p" = "~" ]; then
         p="$home_val"
-    elif [[ "$p" == "~/"* ]]; then
+    elif [[ "$p" == \~/* ]]; then
         p="${home_val}/${p#\~/}"
     fi
     printf '%s' "$p"

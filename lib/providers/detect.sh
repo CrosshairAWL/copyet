@@ -505,7 +505,7 @@ __copyet_detect_adopt_target() {
 
     if [ "$target" = "~" ]; then
         target="$home_val"
-    elif [[ "$target" == "~/"* ]]; then
+    elif [[ "$target" == \~/* ]]; then
         target="${home_val}/${target#\~/}"
     fi
 
@@ -521,10 +521,15 @@ __copyet_detect_adopt_target() {
 
     # Normalize absolute path cleanly
     if [ -d "$target" ]; then
-        target="$(cd -L -- "$target" 2>/dev/null && pwd -L || printf '%s' "$target")"
+        local resolved_dir=""
+        if resolved_dir="$(cd -L -- "$target" 2>/dev/null && pwd -L)"; then
+            target="$resolved_dir"
+        fi
     else
         local dir_part base_part
-        dir_part="$(cd -L -- "$(dirname -- "$target")" 2>/dev/null && pwd -L || dirname -- "$target")"
+        if ! dir_part="$(cd -L -- "$(dirname -- "$target")" 2>/dev/null && pwd -L)"; then
+            dir_part="$(dirname -- "$target")"
+        fi
         base_part="$(basename -- "$target")"
         target="${dir_part}/${base_part}"
     fi

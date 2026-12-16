@@ -33,7 +33,7 @@ __copyet_mod_expand_path() {
     val="${val//\$HOME/$home_val}"
     if [ "$val" = "~" ]; then
         val="$home_val"
-    elif [[ "$val" == "~/"* ]]; then
+    elif [[ "$val" == \~/* ]]; then
         val="${home_val}/${val#\~/}"
     fi
     printf '%s' "$val"
@@ -59,9 +59,9 @@ __copyet_tokenize_flags() {
         if [ -n "$quote" ]; then
             if [ "$ch" = "$quote" ]; then
                 quote=""
-            elif [ "$quote" = '"' ] && [ "$ch" = '\' ] && [ $((i + 1)) -lt "$len" ]; then
+            elif [ "$quote" = '"' ] && [ "$ch" = "\\" ] && [ $((i + 1)) -lt "$len" ]; then
                 next_ch="${input:i+1:1}"
-                if [ "$next_ch" = '"' ] || [ "$next_ch" = '\' ]; then
+                if [ "$next_ch" = '"' ] || [ "$next_ch" = "\\" ]; then
                     cur="${cur}${next_ch}"
                     i=$((i + 1))
                 else
@@ -76,7 +76,7 @@ __copyet_tokenize_flags() {
                     quote="$ch"
                     in_token=1
                     ;;
-                '\')
+                "\\")
                     if [ $((i + 1)) -lt "$len" ]; then
                         i=$((i + 1))
                         cur="${cur}${input:i:1}"

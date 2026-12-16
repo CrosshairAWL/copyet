@@ -6,14 +6,14 @@
 __copyet_ss_has_shell_meta() {
     local line="$1"
     local len="${#line}"
-    local i=0 ch="" next_ch="" quote=""
+    local i=0 ch="" quote=""
 
     while [ "$i" -lt "$len" ]; do
         ch="${line:i:1}"
         if [ -n "$quote" ]; then
             if [ "$ch" = "$quote" ]; then
                 quote=""
-            elif [ "$quote" = '"' ] && [ "$ch" = '\' ] && [ $((i + 1)) -lt "$len" ]; then
+            elif [ "$quote" = '"' ] && [ "$ch" = "\\" ] && [ $((i + 1)) -lt "$len" ]; then
                 i=$((i + 1))
             elif [ "$quote" = '"' ]; then
                 if [ "$ch" = '`' ]; then
@@ -28,7 +28,7 @@ __copyet_ss_has_shell_meta() {
                 "'"|'"')
                     quote="$ch"
                     ;;
-                '\')
+                "\\")
                     i=$((i + 1))
                     ;;
                 ';'|'|'|'&'|'`'|'>'|'<')
@@ -62,7 +62,7 @@ __copyet_ss_strip_comment() {
             out="${out}${ch}"
             if [ "$ch" = "$quote" ]; then
                 quote=""
-            elif [ "$quote" = '"' ] && [ "$ch" = '\' ] && [ $((i + 1)) -lt "$len" ]; then
+            elif [ "$quote" = '"' ] && [ "$ch" = "\\" ] && [ $((i + 1)) -lt "$len" ]; then
                 i=$((i + 1))
                 out="${out}${line:i:1}"
             fi
@@ -72,7 +72,7 @@ __copyet_ss_strip_comment() {
                     quote="$ch"
                     out="${out}${ch}"
                     ;;
-                '\')
+                "\\")
                     out="${out}${ch}"
                     if [ $((i + 1)) -lt "$len" ]; then
                         i=$((i + 1))
@@ -235,7 +235,7 @@ __copyet_cmd_ss() {
         raw_line="${raw_line%$'\r'}"
 
         # Support trailing backslash line continuation
-        if [ -n "$raw_line" ] && [ "${raw_line: -1}" = '\' ]; then
+        if [ -n "$raw_line" ] && [ "${raw_line: -1}" = "\\" ]; then
             acc_line="${acc_line}${raw_line%\\} "
             continue
         fi

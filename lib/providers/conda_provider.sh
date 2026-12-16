@@ -10,7 +10,7 @@ __copyet_conda_provider_expand_path() {
     p="${p//\$HOME/$home_val}"
     if [ "$p" = "~" ]; then
         p="$home_val"
-    elif [[ "$p" == "~/"* ]]; then
+    elif [[ "$p" == \~/* ]]; then
         p="${home_val}/${p#\~/}"
     fi
     printf '%s' "$p"
@@ -50,7 +50,9 @@ __copyet_conda_provider_locate() {
     fi
 
     if [ -z "$root_dir" ] && [ -n "$bin_path" ]; then
-        bin_dir="$(cd -L -- "$(dirname -- "$bin_path")" 2>/dev/null && pwd -L || dirname -- "$bin_path")"
+        if ! bin_dir="$(cd -L -- "$(dirname -- "$bin_path")" 2>/dev/null && pwd -L)"; then
+            bin_dir="$(dirname -- "$bin_path")"
+        fi
         case "$bin_dir" in
             */bin|*/condabin)
                 root_dir="${bin_dir%/*}"

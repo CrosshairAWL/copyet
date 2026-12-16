@@ -147,7 +147,11 @@ EOF
         " 2>"$TMP_ROOT/ss.err")"
     err="$(cat "$TMP_ROOT/ss.err")"
 
-    [ ! -e "$pwn_marker" ] && pass "ss never executes job commands or shell injections" || fail "SECURITY: ss executed payload!"
+    if [ ! -e "$pwn_marker" ]; then
+        pass "ss never executes job commands or shell injections"
+    else
+        fail "SECURITY: ss executed payload!"
+    fi
     assert_contains "$out" "Scanning      : train.slurm" "ss auto-detects single #SBATCH script in CWD"
     assert_contains "$out" "LMOD=CUDA/12.4.0:cuDNN/9.1" "ss replays module purge and multi-line module load"
     assert_contains "$out" "ML=OpenMPI/5.0.0" "ss replays ml directive"

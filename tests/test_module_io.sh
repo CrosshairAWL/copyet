@@ -49,22 +49,22 @@ assert_contains() {
 # --- 1. Identifier validation ---
 
 test_identifier_validation() {
-    __copyet_mod_validate_id "pytorch" 1 && pass "accepts valid flat module name" || fail "rejected pytorch"
-    __copyet_mod_validate_id "pytorch/2.4-cuda12.4" 1 && pass "accepts valid <name>/<version>" || fail "rejected pytorch/2.4-cuda12.4"
-    __copyet_mod_validate_id "my_app+v1.0/rc-2_test" 1 && pass "accepts allowed chars [a-zA-Z0-9._+-]" || fail "rejected valid chars"
+    if __copyet_mod_validate_id "pytorch" 1; then pass "accepts valid flat module name"; else fail "rejected pytorch"; fi
+    if __copyet_mod_validate_id "pytorch/2.4-cuda12.4" 1; then pass "accepts valid <name>/<version>"; else fail "rejected pytorch/2.4-cuda12.4"; fi
+    if __copyet_mod_validate_id "my_app+v1.0/rc-2_test" 1; then pass "accepts allowed chars [a-zA-Z0-9._+-]"; else fail "rejected valid chars"; fi
 
-    ! __copyet_mod_validate_id "../evil" 0 && pass "rejects path traversal .." || fail "accepted .."
-    ! __copyet_mod_validate_id "app/..1" 0 && pass "rejects embedded .." || fail "accepted embedded .."
-    ! __copyet_mod_validate_id "-flag" 0 && pass "rejects leading dash in name" || fail "accepted leading dash"
-    ! __copyet_mod_validate_id "app/-1.0" 0 && pass "rejects leading dash in version" || fail "accepted dash version"
-    ! __copyet_mod_validate_id "app/default" 0 && pass "rejects reserved version 'default'" || fail "accepted default version"
-    ! __copyet_mod_validate_id "a/b/c" 0 && pass "rejects nested slashes a/b/c" || fail "accepted a/b/c"
-    ! __copyet_mod_validate_id "bad name" 0 && pass "rejects spaces in module id" || fail "accepted space"
+    if ! __copyet_mod_validate_id "../evil" 0; then pass "rejects path traversal .."; else fail "accepted .."; fi
+    if ! __copyet_mod_validate_id "app/..1" 0; then pass "rejects embedded .."; else fail "accepted embedded .."; fi
+    if ! __copyet_mod_validate_id "-flag" 0; then pass "rejects leading dash in name"; else fail "accepted leading dash"; fi
+    if ! __copyet_mod_validate_id "app/-1.0" 0; then pass "rejects leading dash in version"; else fail "accepted dash version"; fi
+    if ! __copyet_mod_validate_id "app/default" 0; then pass "rejects reserved version 'default'"; else fail "accepted default version"; fi
+    if ! __copyet_mod_validate_id "a/b/c" 0; then pass "rejects nested slashes a/b/c"; else fail "accepted a/b/c"; fi
+    if ! __copyet_mod_validate_id "bad name" 0; then pass "rejects spaces in module id"; else fail "accepted space"; fi
 
     # Reserved subcommand check: rejected when check_reserved=1, allowed for hand-crafted load when 0
-    ! __copyet_mod_validate_id "list" 1 && pass "rejects reserved CLI subcommand 'list' (check_reserved=1)" || fail "accepted list"
-    ! __copyet_mod_validate_id "load/1.0" 1 && pass "rejects reserved top-level 'load/1.0' (check_reserved=1)" || fail "accepted load/1.0"
-    __copyet_mod_validate_id "list" 0 && pass "allows hand-crafted 'list' when check_reserved=0" || fail "blocked check_reserved=0"
+    if ! __copyet_mod_validate_id "list" 1; then pass "rejects reserved CLI subcommand 'list' (check_reserved=1)"; else fail "accepted list"; fi
+    if ! __copyet_mod_validate_id "load/1.0" 1; then pass "rejects reserved top-level 'load/1.0' (check_reserved=1)"; else fail "accepted load/1.0"; fi
+    if __copyet_mod_validate_id "list" 0; then pass "allows hand-crafted 'list' when check_reserved=0"; else fail "blocked check_reserved=0"; fi
 }
 
 # --- 2. Quote-aware flag tokenizer ---
@@ -84,7 +84,7 @@ test_flag_tokenizer() {
     assert_eq "${__COPYET_TOKENS[3]}" "FOO=a b" "single-quoted value preserves space"
 
     __copyet_tokenize_flags "--env \"X=\$(touch $pwn_marker)\""
-    [ ! -e "$pwn_marker" ] && pass "tokenizer never executes command substitution" || fail "SECURITY: tokenizer executed \$()"
+    if [ ! -e "$pwn_marker" ]; then pass "tokenizer never executes command substitution"; else fail "SECURITY: tokenizer executed \$()"; fi
     assert_eq "${__COPYET_TOKENS[1]}" "X=\$(touch $pwn_marker)" "command substitution text remains literal"
 
     if ! __copyet_tokenize_flags '--bind "/unterminated'; then
@@ -149,7 +149,7 @@ EOF
     HOME="$fake_home" __copyet_mod_read "$mod_file"
     HOME="$fake_home" __copyet_mod_validate
 
-    [ ! -e "$pwn_marker" ] && pass "module parser never executes \$() payloads" || fail "SECURITY: module parser executed \$()"
+    if [ ! -e "$pwn_marker" ]; then pass "module parser never executes \$() payloads"; else fail "SECURITY: module parser executed \$()"; fi
     assert_eq "$__COPYET_MOD_SCHEMA" "1" "parsed schema=1"
     assert_eq "$__COPYET_MOD_TYPE" "conda" "parsed type=conda"
     assert_eq "$__COPYET_MOD_TAGS" "gpu, cuda12, ml" "parsed normalized tags"
@@ -188,19 +188,35 @@ test_validation_errors() {
     __COPYET_MOD_SOURCE="Anaconda3/2025.06-1"
     __COPYET_MOD_MANAGER="conda"
     __COPYET_MOD_ENV_PATH="/tmp/e"
-    ! __copyet_mod_validate && assert_contains "$__COPYET_MOD_ERROR" "schema" "rejects unsupported schema=2" || fail "accepted schema=2"
+    if ! __copyet_mod_validate; then
+        assert_contains "$__COPYET_MOD_ERROR" "schema" "rejects unsupported schema=2"
+    else
+        fail "accepted schema=2"
+    fi
 
     __COPYET_MOD_SCHEMA="1"
     __COPYET_MOD_TYPE="docker"
-    ! __copyet_mod_validate && assert_contains "$__COPYET_MOD_ERROR" "type" "rejects Phase 2 type=docker in Phase 1" || fail "accepted docker"
+    if ! __copyet_mod_validate; then
+        assert_contains "$__COPYET_MOD_ERROR" "type" "rejects Phase 2 type=docker in Phase 1"
+    else
+        fail "accepted docker"
+    fi
 
     __COPYET_MOD_TYPE="venv"
     __COPYET_MOD_MANAGER="conda"
-    ! __copyet_mod_validate && assert_contains "$__COPYET_MOD_ERROR" "manager" "rejects manager=conda for type=venv" || fail "accepted wrong manager"
+    if ! __copyet_mod_validate; then
+        assert_contains "$__COPYET_MOD_ERROR" "manager" "rejects manager=conda for type=venv"
+    else
+        fail "accepted wrong manager"
+    fi
 
     __COPYET_MOD_MANAGER="venv"
     __COPYET_MOD_ENV_KEYS=("1BAD_KEY")
-    ! __copyet_mod_validate && assert_contains "$__COPYET_MOD_ERROR" "1BAD_KEY" "rejects invalid env var key" || fail "accepted 1BAD_KEY"
+    if ! __copyet_mod_validate; then
+        assert_contains "$__COPYET_MOD_ERROR" "1BAD_KEY" "rejects invalid env var key"
+    else
+        fail "accepted 1BAD_KEY"
+    fi
 }
 
 # --- 5. Atomic writer round-trip ---
@@ -224,7 +240,7 @@ test_atomic_writer_roundtrip() {
     __COPYET_MOD_INFO=$'Line one.\nLine two.'
 
     __copyet_mod_write "$out_file"
-    [ -f "$out_file" ] && pass "atomic writer created target file and parent dirs" || fail "missing written file"
+    if [ -f "$out_file" ]; then pass "atomic writer created target file and parent dirs"; else fail "missing written file"; fi
 
     local leftovers
     leftovers="$(find "$(dirname -- "$out_file")" -name '.copyet.tmp.*' | wc -l)"

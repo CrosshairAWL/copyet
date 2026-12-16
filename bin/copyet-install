@@ -402,7 +402,7 @@ do_uninstall() {
         ok "Removed releases and current symlink under ${prefix}"
 
         if [ "$purge" -eq 1 ]; then
-            rm -rf "${prefix}/etc" "${prefix}/modules"
+            rm -rf "${prefix:?}/etc" "${prefix:?}/modules"
             ok "Purged site config and modules under ${prefix} (envs/ and images/ preserved)"
         else
             info "Preserved ${prefix}/etc and ${prefix}/modules (pass --purge to remove)"
