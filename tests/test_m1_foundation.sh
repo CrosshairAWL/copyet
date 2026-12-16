@@ -407,6 +407,29 @@ test_ui_wrapping() {
     else
         fail "command replay line was unexpectedly wrapped: $raw_out"
     fi
+
+    local menu_col_out="" menu_plain_out=""
+    menu_col_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 1
+        __copyet_ui_info '(1) edit         Edit deps'
+        __copyet_ui_info '(0) Cancel'
+        __copyet_ui_info '  [2] CUDA/12.4.0'
+    ")"
+    assert_contains "$menu_col_out" $'| \033[1m\033[36m(1)\033[0m edit' "numbered menu choice (1) uses bold cyan"
+    assert_contains "$menu_col_out" $'| \033[1m\033[36m(0)\033[0m Cancel' "numbered menu choice (0) uses bold cyan"
+    assert_contains "$menu_col_out" $'|   \033[1m\033[36m[2]\033[0m CUDA/12.4.0' "indented item index [2] uses bold cyan"
+
+    menu_plain_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_info '(1) edit         Edit deps'
+    ")"
+    if [ "$menu_plain_out" = "| (1) edit         Edit deps" ]; then
+        pass "numbered menu choice emits no ANSI codes when color disabled"
+    else
+        fail "unexpected plain menu output: $menu_plain_out"
+    fi
 }
 
 # --- Run All ---

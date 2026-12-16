@@ -151,6 +151,21 @@ __copyet_ui_wrap_emit() {
 
 __copyet_ui_info() {
     local msg="$1"
+    if [[ "$msg" =~ ^(\([0-9]+\))([[:space:]].*)$ ]]; then
+        printf '| %s%s%s%s%s\n' \
+            "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" \
+            "${BASH_REMATCH[1]}" "${__COPYET_C_RESET:-}" \
+            "${BASH_REMATCH[2]}"
+        return 0
+    fi
+    if [[ "$msg" =~ ^([[:space:]]+)(\[[0-9]+\])([[:space:]].*)$ ]]; then
+        printf '| %s%s%s%s%s%s\n' \
+            "${BASH_REMATCH[1]}" \
+            "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" \
+            "${BASH_REMATCH[2]}" "${__COPYET_C_RESET:-}" \
+            "${BASH_REMATCH[3]}"
+        return 0
+    fi
     case "$msg" in
         " "*|"("*|"[DRY] "*|"Running: "*|"export "*|*$'\n'*)
             printf '| %s\n' "$msg"
