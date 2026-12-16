@@ -1157,6 +1157,191 @@ __copyet_manage_rename() {
     return 0
 }
 
+# Type-aware interactive rename flow:
+#   - apptainer: offers (1) module only, (2) .sif file only, (3) both
+#   - conda/venv: module name only (with brief explanation why target dir stays put)
+__copyet_manage_rename_interactive() {
+    local scope_root="$1"
+    local old_id="$2"
+    local old_file="" mod_type="" env_path="" new_mod=""
+
+    old_file="$(__copyet_manage_mod_file "$scope_root" "$old_id")"
+    if [ ! -f "$old_file" ]; then
+        __copyet_ui_err "Module not found in ${scope_root}: '${old_id}'"
+        return 1
+    fi
+
+    if ! __copyet_mod_read "$old_file"; then
+        __copyet_ui_err "Failed to read module '${old_id}': ${__COPYET_MOD_ERROR}"
+        return 1
+    fi
+    mod_type="${__COPYET_MOD_TYPE:-unknown}"
+    env_path="${__COPYET_MOD_ENV_PATH:-}"
+
+    printf '\n'
+    __copyet_ui_header "Rename '${old_id}' [${mod_type}]"
+
+    case "$mod_type" in
+        apptainer)
+            local display_img="$env_path"
+            if [ -n "${HOME:-}" ] && [[ "$display_img" == "${HOME}/"* ]]; then
+                local tilde='~'
+                display_img="${tilde}/${display_img#"${HOME}/"}"
+            fi
+            __copyet_ui_kv "Target" "${display_img:-<none>}" 8
+            __copyet_ui_info "(1) Rename copyet module name only        (keep .sif filename as-is)"
+            __copyet_ui_info "(2) Rename container .sif file only       (keep module name, update env_path)"
+            __copyet_ui_info "(3) Rename BOTH module AND .sif file"
+            __copyet_ui_info "(0) Cancel"
+            printf '\n'
+
+            local r_sel=""
+            __copyet_ui_prompt "Select [0-3] (default 1): "
+            IFS= read -r r_sel || return 0
+            r_sel="$(__copyet_mod_trim "$r_sel")"
+            [ -n "$r_sel" ] || r_sel="1"
+
+            case "$r_sel" in
+                0)
+                    printf '\n'
+                    __copyet_ui_info "Cancelled."
+                    return 0
+                    ;;
+                1)
+                    printf '\n'
+                    __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
+                    IFS= read -r new_mod || return 0
+                    new_mod="$(__copyet_mod_trim "$new_mod")"
+                    if [ -z "$new_mod" ]; then
+                        printf '\n'
+                        __copyet_ui_info "Cancelled."
+                        return 0
+                    fi
+                    printf '\n'
+                    __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
+                    return $?
+                    ;;
+                2)
+                    if [ -z "$env_path" ] || [ ! -e "$env_path" ]; then
+                        __copyet_ui_err "Underlying container image not found: '${env_path}'"
+                        return 1
+                    fi
+                    __copyet_manage_find_shared_refs "$scope_root" "$env_path" "$old_file"
+                    if [ "${#__COPYET_EM_SHARED_REFS[@]}" -gt 0 ]; then
+                        printf '\n'
+                        __copyet_ui_warn "Other module(s) also reference '${env_path}': ${__COPYET_EM_SHARED_REFS[*]}"
+                    fi
+
+                    local img_dir="" new_img="" new_target=""
+                    img_dir="$(dirname -- "$env_path")"
+                    printf '\n'
+                    __copyet_ui_read new_img "New image filename or full path (Enter to cancel): " 1 || return 0
+                    new_img="$(__copyet_mod_trim "$new_img")"
+                    if [ -z "$new_img" ]; then
+                        printf '\n'
+                        __copyet_ui_info "Cancelled."
+                        return 0
+                    fi
+                    new_img="$(__copyet_mod_expand_path "$new_img")"
+                    case "$new_img" in
+                        */*) new_target="$new_img" ;;
+                        *)   new_target="${img_dir}/${new_img}" ;;
+                    esac
+                    if [ "$new_target" = "$env_path" ]; then
+                        __copyet_ui_info "Image path unchanged."
+                        return 0
+                    fi
+                    if [ -e "$new_target" ]; then
+                        __copyet_ui_err "Destination image path already exists: '${new_target}'"
+                        return 1
+                    fi
+                    mkdir -p "$(dirname -- "$new_target")" || {
+                        __copyet_ui_err "Cannot create destination directory for '${new_target}'"
+                        return 1
+                    }
+                    mv -- "$env_path" "$new_target" || {
+                        __copyet_ui_err "Failed to move image '${env_path}' -> '${new_target}'"
+                        return 1
+                    }
+                    __COPYET_MOD_ENV_PATH="$new_target"
+                    __COPYET_MOD_ENV_PATH_RAW="$new_target"
+                    if ! __copyet_mod_write "$old_file"; then
+                        mv -- "$new_target" "$env_path" 2>/dev/null || true
+                        __copyet_ui_err "Failed to update module file (${__COPYET_MOD_ERROR}); restored original image path."
+                        return 1
+                    fi
+                    printf '\n'
+                    __copyet_ui_ok "Renamed container image: ${env_path} -> ${new_target}"
+                    __copyet_ui_ok "Updated env_path in module: ${old_file}"
+                    return 0
+                    ;;
+                3)
+                    printf '\n'
+                    __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
+                    IFS= read -r new_mod || return 0
+                    new_mod="$(__copyet_mod_trim "$new_mod")"
+                    if [ -z "$new_mod" ]; then
+                        printf '\n'
+                        __copyet_ui_info "Cancelled."
+                        return 0
+                    fi
+                    printf '\n'
+                    __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 1 0
+                    return $?
+                    ;;
+                *)
+                    __copyet_ui_err "Invalid selection: '${r_sel}'"
+                    return 1
+                    ;;
+            esac
+            ;;
+        venv)
+            __copyet_ui_info "Note: Python venv directories are kept in place (moving breaks hardcoded shebangs) — renaming copyet module name only."
+            printf '\n'
+            __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
+            IFS= read -r new_mod || return 0
+            new_mod="$(__copyet_mod_trim "$new_mod")"
+            if [ -z "$new_mod" ]; then
+                printf '\n'
+                __copyet_ui_info "Cancelled."
+                return 0
+            fi
+            printf '\n'
+            __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
+            return $?
+            ;;
+        conda)
+            __copyet_ui_info "Note: Conda env directories are kept in place (renaming clones 2x disk) — renaming copyet module name only."
+            printf '\n'
+            __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
+            IFS= read -r new_mod || return 0
+            new_mod="$(__copyet_mod_trim "$new_mod")"
+            if [ -z "$new_mod" ]; then
+                printf '\n'
+                __copyet_ui_info "Cancelled."
+                return 0
+            fi
+            printf '\n'
+            __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
+            return $?
+            ;;
+        *)
+            printf '\n'
+            __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
+            IFS= read -r new_mod || return 0
+            new_mod="$(__copyet_mod_trim "$new_mod")"
+            if [ -z "$new_mod" ]; then
+                printf '\n'
+                __copyet_ui_info "Cancelled."
+                return 0
+            fi
+            printf '\n'
+            __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
+            return $?
+            ;;
+    esac
+}
+
 # --- Action: edit ---
 
 __copyet_manage_edit() {
@@ -1501,7 +1686,7 @@ __copyet_cmd_manage() {
 
     # Interactive top-level menu when invoked with no arguments
     if [ "$#" -eq 0 ]; then
-        local menu_sel="" m1="" m2=""
+        local menu_sel="" m1=""
         __copyet_manage_resolve_scope 0 "" || return 1
 
         __copyet_ui_box "pyet manage" \
@@ -1535,17 +1720,7 @@ __copyet_cmd_manage() {
             3|rename)
                 __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
                 m1="$__COPYET_EM_PICKED_MOD"
-                printf '\n'
-                __copyet_ui_prompt "New module name (e.g., app/2.0): "
-                IFS= read -r m2 || return 0
-                m2="$(__copyet_mod_trim "$m2")"
-                local rt=0
-                printf '\n'
-                if __copyet_ui_confirm "Also rename/move underlying env or image?" "n"; then
-                    rt=1
-                fi
-                printf '\n'
-                __copyet_manage_rename "$__COPYET_EM_ROOT" "$m1" "$m2" "$rt" 0
+                __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$m1"
                 return $?
                 ;;
             4|delete)
@@ -1704,13 +1879,17 @@ __copyet_cmd_manage() {
             ;;
         rename)
             local new_mod="${pos_args[1]:-}"
-            if [ -z "$new_mod" ] && [ -n "$target_mod" ] && [ -t 0 ]; then
-                printf '\n'
-                __copyet_ui_prompt "New module name (e.g., app/2.0): "
-                IFS= read -r new_mod || return 1
-                new_mod="$(__copyet_mod_trim "$new_mod")"
+            if [ -z "$new_mod" ] && [ -n "$target_mod" ] && [ -t 0 ] && [ "$rename_target" -eq 0 ]; then
+                __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$target_mod"
+            else
+                if [ -z "$new_mod" ] && [ -n "$target_mod" ] && [ -t 0 ]; then
+                    printf '\n'
+                    __copyet_ui_prompt "New module name (e.g., app/2.0): "
+                    IFS= read -r new_mod || return 1
+                    new_mod="$(__copyet_mod_trim "$new_mod")"
+                fi
+                __copyet_manage_rename "$__COPYET_EM_ROOT" "$target_mod" "$new_mod" "$rename_target" "$auto_yes"
             fi
-            __copyet_manage_rename "$__COPYET_EM_ROOT" "$target_mod" "$new_mod" "$rename_target" "$auto_yes"
             ;;
         edit)
             __copyet_manage_edit "$__COPYET_EM_ROOT" "$target_mod" "$use_editor" "$has_cli_edits" \

@@ -249,6 +249,38 @@ test_manage_rename_and_default() {
         fail "Conda target rename failed"
     fi
     assert_contains "$(cat "$USER_MODS/pytorch/2.4-final.copyet")" "env_path = ${ENVS_DIR}/pytorch_2.4-final" "updated env_path in renamed Conda .copyet"
+
+    # Interactive type-aware rename: Apptainer offers 3 options; choose (2) rename .sif file only
+    local app_ren_out
+    app_ren_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '3\nbio/blast-2.15.0\n2\nblast_custom.sif\n' | pyet --no-color manage
+    " 2>&1)"
+    assert_contains "$app_ren_out" "Rename container .sif file only" "interactive rename shows .sif-only option for apptainer"
+    if [ -f "$IMGS_DIR/blast_custom.sif" ] && [ -f "$USER_MODS/bio/blast-2.15.0.copyet" ]; then
+        pass "interactive apptainer option (2) renamed .sif while keeping module name"
+    else
+        fail "interactive apptainer .sif-only rename failed"
+    fi
+    assert_contains "$(cat "$USER_MODS/bio/blast-2.15.0.copyet")" "env_path = ${IMGS_DIR}/blast_custom.sif" "interactive .sif-only rename updated env_path"
+
+    # Interactive type-aware rename: Conda offers module-only rename with 2x-disk explanation
+    local conda_ren_out
+    conda_ren_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '3\npytorch/2.4-final\npytorch/2.4-tmp\n' | pyet --no-color manage
+    " 2>&1)"
+    assert_contains "$conda_ren_out" "Conda env directories are kept in place" "interactive Conda rename explains module-only policy"
+    if [[ "$conda_ren_out" != *"Rename BOTH"* ]] && [ -f "$USER_MODS/pytorch/2.4-tmp.copyet" ]; then
+        pass "interactive Conda rename omits target-move menu and renames module only"
+    else
+        fail "interactive Conda rename failed"
+    fi
+    # Restore pytorch/2.4-final for downstream delete tests
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        pyet --no-color manage rename pytorch/2.4-tmp pytorch/2.4-final >/dev/null
+    "
 }
 
 # --- 2. edit (CLI flags + $EDITOR validation safety) ---
