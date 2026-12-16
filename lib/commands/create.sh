@@ -792,7 +792,7 @@ __copyet_cmd_create() {
                         local tos_sel=""
                         printf '\n'
                         __copyet_ui_warn "Conda blocked creation because Anaconda default-channel Terms of Service are not accepted."
-                        __copyet_ui_info "(1) Retry with conda-forge (--override-channels -c conda-forge) [recommended]"
+                        __copyet_ui_info "(1) Retry with conda-forge (--override-channels) [recommended]"
                         __copyet_ui_info "(2) Accept Anaconda ToS (pkgs/main & pkgs/r) now and retry"
                         __copyet_ui_info "(3) Cancel"
                         printf '\n'

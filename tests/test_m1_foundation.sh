@@ -334,6 +334,81 @@ test_installer_global_and_override() {
     if [ -d "$glob_prefix/envs" ]; then pass "global uninstall --purge preserves envs/"; else fail "purge wiped envs/"; fi
 }
 
+test_ui_wrapping() {
+    local ui_out="" warn_out="" err_out="" ok_out="" path_out="" raw_out=""
+    local long_path="/share/software/very_long_directory_name/sub_directory/environments/pytorch_2.4_cuda12.4_prod"
+
+    ui_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_info 'Note: Python venv directories are kept in place (moving breaks hardcoded shebangs) — renaming copyet module name only.'
+    ")"
+    assert_contains "$ui_out" "| Note: Python venv directories are kept in place (moving breaks" "info wraps first line within 72 cols"
+    assert_contains "$ui_out" $'\n| hardcoded shebangs) — renaming copyet module name only.' "info continues flush with '| '"
+
+    warn_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_warn 'Conda blocked creation because Anaconda default-channel Terms of Service are not accepted.'
+    " 2>&1)"
+    assert_contains "$warn_out" $'\n|        ' "warn aligns continuation line under message text"
+    if printf '%s\n' "$warn_out" | awk 'length($0) > 72 { exit 1 }'; then
+        pass "warn wrapped lines stay within 72 columns"
+    else
+        fail "warn wrapped line exceeded 72 columns: $warn_out"
+    fi
+
+    err_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_err 'Collision: flat module foo.copyet already exists here. Choose another name or run rename.'
+    " 2>&1)"
+    assert_contains "$err_out" $'\n|       ' "err aligns continuation line under message text"
+    if printf '%s\n' "$err_out" | awk 'length($0) > 72 { exit 1 }'; then
+        pass "err wrapped lines stay within 72 columns"
+    else
+        fail "err wrapped line exceeded 72 columns: $err_out"
+    fi
+
+    ok_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_ok 'Successfully completed environment verification and updated default symlink cleanly.'
+    ")"
+    assert_contains "$ok_out" $'\n|      ' "ok aligns continuation line under message text"
+
+    path_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_err 'Directory does not appear to be a valid Conda environment (missing conda-meta/): ${long_path}'
+    " 2>&1)"
+    assert_contains "$path_out" "$long_path" "long file path stays unbroken for copy-paste"
+    assert_contains "$path_out" $'\n|       ' "long prose before path still wraps with aligned continuation"
+
+    local label_path_out=""
+    label_path_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_ok 'Module created: ${long_path}'
+    ")"
+    if [ "$(printf '%s\n' "$label_path_out" | wc -l)" -eq 1 ]; then
+        pass "compact 'Label: /path' status line stays on one line"
+    else
+        fail "compact 'Label: /path' was unexpectedly wrapped: $label_path_out"
+    fi
+
+    raw_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_info '[DRY] pyet load some_long_module_name_that_should_not_be_wrapped_even_if_it_exceeds_72_columns'
+    ")"
+    if [ "$(printf '%s\n' "$raw_out" | wc -l)" -eq 1 ]; then
+        pass "command replay lines remain unwrapped"
+    else
+        fail "command replay line was unexpectedly wrapped: $raw_out"
+    fi
+}
+
 # --- Run All ---
 
 test_syntax_all_scripts
@@ -342,6 +417,7 @@ test_cli_dispatch
 test_config_precedence_and_safety
 test_installer_local
 test_installer_global_and_override
+test_ui_wrapping
 
 printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]

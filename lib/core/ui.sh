@@ -55,24 +55,125 @@ __copyet_ui_kv() {
     printf '| %-*s : %s\n' "$width" "$key" "$val"
 }
 
+__COPYET_UI_MAX_WIDTH=72
+
+# Prints a message word-wrapped at __COPYET_UI_MAX_WIDTH total columns.
+# Never breaks inside a single token (keeps long file paths/URIs copy-pasteable).
+# Args: first_prefix cont_prefix prefix_width msg [fd]
+__copyet_ui_wrap_emit() {
+    local first_prefix="$1"
+    local cont_prefix="$2"
+    local prefix_width="$3"
+    local text="$4"
+    local fd="${5:-1}"
+    local max_width="${__COPYET_UI_MAX_WIDTH:-72}"
+    local max_body=$(( max_width - prefix_width ))
+    [ "$max_body" -lt 20 ] && max_body=20
+
+    local text_vlen=0
+    if [[ "$text" == *$'\033'* ]]; then
+        text_vlen="$(__copyet_ui_visible_len "$text")"
+    else
+        text_vlen="${#text}"
+    fi
+
+    if [ "$text_vlen" -le "$max_body" ]; then
+        if [ "$fd" = "2" ]; then
+            printf '%s%s\n' "$first_prefix" "$text" >&2
+        else
+            printf '%s%s\n' "$first_prefix" "$text"
+        fi
+        return 0
+    fi
+
+    # Keep compact "Short label: /path/to/file" confirmations on one line when
+    # the only reason they exceed max_body is a single trailing path token.
+    if [[ "$text" == *": "* ]]; then
+        local lbl="${text%%: *}"
+        local val="${text#*: }"
+        if [ "${#lbl}" -le 32 ] && [[ "$val" != *" "* ]] && \
+           [[ "$val" == /* || "$val" == ~/* || "$val" == "'/"* || "$val" == "'~/"* ]]; then
+            if [ "$fd" = "2" ]; then
+                printf '%s%s\n' "$first_prefix" "$text" >&2
+            else
+                printf '%s%s\n' "$first_prefix" "$text"
+            fi
+            return 0
+        fi
+    fi
+
+    local line="" line_len=0 word="" word_len=0 rest="$text" first_line=1
+    local cur_prefix="$first_prefix"
+    while [ -n "$rest" ]; do
+        if [[ "$rest" == *" "* ]]; then
+            word="${rest%% *}"
+            rest="${rest#* }"
+        else
+            word="$rest"
+            rest=""
+        fi
+
+        [ -z "$word" ] && continue
+
+        if [[ "$word" == *$'\033'* ]]; then
+            word_len="$(__copyet_ui_visible_len "$word")"
+        else
+            word_len="${#word}"
+        fi
+
+        if [ "$line_len" -eq 0 ]; then
+            line="$word"
+            line_len="$word_len"
+        elif [ $(( line_len + 1 + word_len )) -le "$max_body" ]; then
+            line="${line} ${word}"
+            line_len=$(( line_len + 1 + word_len ))
+        else
+            if [ "$fd" = "2" ]; then
+                printf '%s%s\n' "$cur_prefix" "$line" >&2
+            else
+                printf '%s%s\n' "$cur_prefix" "$line"
+            fi
+            first_line=0
+            cur_prefix="$cont_prefix"
+            line="$word"
+            line_len="$word_len"
+        fi
+    done
+
+    if [ -n "$line" ] || [ "$first_line" -eq 1 ]; then
+        if [ "$fd" = "2" ]; then
+            printf '%s%s\n' "$cur_prefix" "$line" >&2
+        else
+            printf '%s%s\n' "$cur_prefix" "$line"
+        fi
+    fi
+}
+
 __copyet_ui_info() {
     local msg="$1"
-    printf '| %s\n' "$msg"
+    case "$msg" in
+        " "*|"("*|"[DRY] "*|"Running: "*|"export "*|*$'\n'*)
+            printf '| %s\n' "$msg"
+            ;;
+        *)
+            __copyet_ui_wrap_emit '| ' '| ' 2 "$msg" 1
+            ;;
+    esac
 }
 
 __copyet_ui_ok() {
     local msg="$1"
-    printf '| %s[OK]%s %s\n' "${__COPYET_C_GREEN:-}" "${__COPYET_C_RESET:-}" "$msg"
+    __copyet_ui_wrap_emit "| ${__COPYET_C_GREEN:-}[OK]${__COPYET_C_RESET:-} " '|      ' 7 "$msg" 1
 }
 
 __copyet_ui_warn() {
     local msg="$1"
-    printf '| %s[WARN]%s %s\n' "${__COPYET_C_YELLOW:-}" "${__COPYET_C_RESET:-}" "$msg" >&2
+    __copyet_ui_wrap_emit "| ${__COPYET_C_YELLOW:-}[WARN]${__COPYET_C_RESET:-} " '|        ' 9 "$msg" 2
 }
 
 __copyet_ui_err() {
     local msg="$1"
-    printf '| %s[ERR]%s %s\n' "${__COPYET_C_RED:-}" "${__COPYET_C_RESET:-}" "$msg" >&2
+    __copyet_ui_wrap_emit "| ${__COPYET_C_RED:-}[ERR]${__COPYET_C_RESET:-} " '|       ' 8 "$msg" 2
 }
 
 __copyet_ui_section() {

@@ -402,11 +402,12 @@ __copyet_manage_edit_lmod_menu() {
         fi
 
         if [ "${#__COPYET_EM_EXTRA_LMOD[@]}" -gt 0 ]; then
-            local extra_str=""
+            local extra_str="" colored_m=""
             for m in "${__COPYET_EM_EXTRA_LMOD[@]}"; do
-                [ -n "$extra_str" ] && extra_str="${extra_str}, ${m}" || extra_str="$m"
+                colored_m="${__COPYET_C_GREEN:-}${m}${__COPYET_C_RESET:-}"
+                [ -n "$extra_str" ] && extra_str="${extra_str}, ${colored_m}" || extra_str="$colored_m"
             done
-            __copyet_ui_info "Detected newly loaded in this shell: ${__COPYET_C_GREEN:-}${extra_str}${__COPYET_C_RESET:-}"
+            __copyet_ui_info "Detected newly loaded in this shell: ${extra_str}"
         fi
 
         printf '\n'
@@ -816,11 +817,11 @@ __copyet_manage_edit_interactive_menu() {
         printf '\n'
         __copyet_ui_info "Select what to edit:"
         __copyet_ui_info "(1) Save & exit"
-        __copyet_ui_info "(2) Lmod modules       (import loaded / search avail / manual / remove)"
-        __copyet_ui_info "(3) PATH entries       (prepend / append with <TAB> completion / remove)"
-        __copyet_ui_info "(4) Env variables      (add KEY=VALUE / remove)"
+        __copyet_ui_info "(2) Lmod modules     (import loaded / search / manual / remove)"
+        __copyet_ui_info "(3) PATH entries     (prepend / append with <TAB> / remove)"
+        __copyet_ui_info "(4) Env variables    (add KEY=VALUE / remove)"
         if [ "${__COPYET_MOD_TYPE:-}" = "apptainer" ] || [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -gt 0 ]; then
-            __copyet_ui_info "(5) Container flags    (add / remove)"
+            __copyet_ui_info "(5) Container flags  (add / remove)"
         fi
         __copyet_ui_info "(6) Tags & description"
         __copyet_ui_info "(7) Open raw file in \$EDITOR (validated on save)"
@@ -1189,8 +1190,8 @@ __copyet_manage_rename_interactive() {
                 display_img="${tilde}/${display_img#"${HOME}/"}"
             fi
             __copyet_ui_kv "Target" "${display_img:-<none>}" 8
-            __copyet_ui_info "(1) Rename copyet module name only        (keep .sif filename as-is)"
-            __copyet_ui_info "(2) Rename container .sif file only       (keep module name, update env_path)"
+            __copyet_ui_info "(1) Rename copyet module name only  (keep .sif file as-is)"
+            __copyet_ui_info "(2) Rename container .sif file only (keep module, update env_path)"
             __copyet_ui_info "(3) Rename BOTH module AND .sif file"
             __copyet_ui_info "(0) Cancel"
             printf '\n'
@@ -1508,8 +1509,10 @@ __copyet_manage_edit() {
 
     __copyet_ui_ok "Updated module: ${mod_file}"
     if [ -n "${COPYET_ACTIVE_MODULE:-}" ] && [ "$COPYET_ACTIVE_MODULE" = "$mod_id" ]; then
-        printf '| %s%sNote: '\''%s'\'' is currently active; run '\''pyet load %s'\'' to reload with updated settings.%s\n' \
-            "${__COPYET_C_BOLD:-}" "${__COPYET_C_YELLOW:-}" "$mod_id" "$mod_id" "${__COPYET_C_RESET:-}"
+        printf '| %s%sNote: '\''%s'\'' is currently active;%s\n' \
+            "${__COPYET_C_BOLD:-}" "${__COPYET_C_YELLOW:-}" "$mod_id" "${__COPYET_C_RESET:-}"
+        printf '| %s%srun '\''pyet load %s'\'' to reload with updated settings.%s\n' \
+            "${__COPYET_C_BOLD:-}" "${__COPYET_C_YELLOW:-}" "$mod_id" "${__COPYET_C_RESET:-}"
     fi
     return 0
 }
@@ -1695,7 +1698,7 @@ __copyet_cmd_manage() {
 
         printf '\n'
         __copyet_ui_info "Select action:"
-        __copyet_ui_info "(1) edit         Edit Lmod deps, PATH, env vars, flags, tags, or \$EDITOR"
+        __copyet_ui_info "(1) edit         Edit deps, PATH, env vars, flags, tags, or \$EDITOR"
         __copyet_ui_info "(2) set-default  Switch default version for a module family"
         __copyet_ui_info "(3) rename       Rename/promote a module (and optionally its target)"
         __copyet_ui_info "(4) delete       Delete a module (and optionally its target)"
