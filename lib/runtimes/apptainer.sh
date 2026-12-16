@@ -228,8 +228,8 @@ __copyet_apptainer_run_interactive() {
         __copyet_ui_kv "GPU detect" "${__COPYET_GPU_VENDOR} GPU -> will auto-add ${__COPYET_GPU_FLAG} (unless overridden)"
     fi
 
-    printf '| Extra Apptainer flags (Enter to skip): '
-    if IFS= read -r extra_raw; then
+    printf '\n'
+    if __copyet_ui_read extra_raw "Extra Apptainer flags (Enter to skip): " 1; then
         extra_raw="${extra_raw%$'\r'}"
         if [ -n "$extra_raw" ]; then
             if ! __copyet_tokenize_flags "$extra_raw"; then
@@ -241,6 +241,7 @@ __copyet_apptainer_run_interactive() {
             fi
         fi
     fi
+    printf '\n'
 
     # Build final merged & deduplicated flags once
     __copyet_apptainer_build_flags ${extra_tokens[@]+"${extra_tokens[@]}"}

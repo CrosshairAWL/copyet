@@ -131,10 +131,12 @@ __copyet_ss_detect_script() {
         for idx in "${!candidates[@]}"; do
             __copyet_ui_info "($((idx + 1))) ${candidates[$idx]}"
         done
-        printf '| Select script [1-%d]: ' "${#candidates[@]}"
+        printf '\n'
+        __copyet_ui_prompt "Select script [1-${#candidates[@]}]: "
         if IFS= read -r choice && [[ "$choice" =~ ^[0-9]+$ ]] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#candidates[@]}" ]; then
             __COPYET_SS_TARGET="${candidates[$((choice - 1))]}"
+            printf '\n'
             return 0
         fi
         __copyet_ui_err "Invalid selection."

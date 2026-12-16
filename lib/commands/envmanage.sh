@@ -1033,12 +1033,16 @@ __copyet_envmanage_rename() {
                 ;;
             conda)
                 local new_target="${target_dir}/${new_slug}"
+                printf '\n'
                 __copyet_ui_warn "Conda target rename clones and removes the environment (slow; temporarily uses 2x disk)."
                 local proceed=0
                 if [ "$auto_yes" -eq 1 ]; then
                     proceed=1
-                elif __copyet_ui_confirm "Proceed with Conda target rename (${old_target} -> ${new_target})?" "n"; then
-                    proceed=1
+                else
+                    printf '\n'
+                    if __copyet_ui_confirm "Proceed with Conda target rename (${old_target} -> ${new_target})?" "n"; then
+                        proceed=1
+                    fi
                 fi
 
                 if [ "$proceed" -eq 1 ]; then
@@ -1333,13 +1337,16 @@ __copyet_envmanage_delete() {
     fi
 
     if [ "${#__COPYET_EM_SHARED_REFS[@]}" -gt 0 ]; then
+        printf '\n'
         __copyet_ui_warn "Target '${env_path}' is ALSO referenced by: ${__COPYET_EM_SHARED_REFS[*]}"
     fi
 
     local remove_target=0
     if [ "$delete_target" -eq 1 ]; then
         if [ "$auto_yes" -eq 0 ]; then
+            printf '\n'
             if ! __copyet_ui_confirm "Delete module '${mod_id}' AND underlying ${mod_type:-target} '${env_path}'?" "n"; then
+                printf '\n'
                 __copyet_ui_info "Cancelled."
                 return 0
             fi
@@ -1347,7 +1354,9 @@ __copyet_envmanage_delete() {
         remove_target=1
     elif [ "$module_only" -eq 1 ]; then
         if [ "$auto_yes" -eq 0 ]; then
+            printf '\n'
             if ! __copyet_ui_confirm "Delete module file '${mod_file}' (keeping target '${env_path}')?" "n"; then
+                printf '\n'
                 __copyet_ui_info "Cancelled."
                 return 0
             fi
@@ -1358,21 +1367,30 @@ __copyet_envmanage_delete() {
             remove_target=0
         else
             local del_choice=""
+            printf '\n'
             __copyet_ui_header "Delete '${mod_id}' (${mod_file})"
             __copyet_ui_info "(1) Delete module file only (keep ${env_path:-target})"
             __copyet_ui_info "(2) Delete module file AND underlying target (${env_path:-none})"
             __copyet_ui_info "(3) Cancel"
-            printf 'Select [1-3]: '
+            printf '\n'
+            __copyet_ui_prompt "Select [1-3] (default 3): "
             IFS= read -r del_choice || return 0
+            del_choice="$(__copyet_mod_trim "$del_choice")"
+            [ -n "$del_choice" ] || del_choice="3"
             case "$del_choice" in
                 1) remove_target=0 ;;
                 2) remove_target=1 ;;
                 *)
+                    printf '\n'
                     __copyet_ui_info "Cancelled."
                     return 0
                     ;;
             esac
         fi
+    fi
+
+    if [ "$auto_yes" -eq 0 ]; then
+        printf '\n'
     fi
 
     rm -f -- "$mod_file" || {
@@ -1458,6 +1476,7 @@ __copyet_cmd_envmanage() {
             2|set-default)
                 __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || return 1
                 m1="$__COPYET_EM_PICKED_MOD"
+                printf '\n'
                 __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "$m1"
                 return $?
                 ;;
@@ -1473,6 +1492,7 @@ __copyet_cmd_envmanage() {
                 if __copyet_ui_confirm "Also rename/move underlying env or image?" "n"; then
                     rt=1
                 fi
+                printf '\n'
                 __copyet_envmanage_rename "$__COPYET_EM_ROOT" "$m1" "$m2" "$rt" 0
                 return $?
                 ;;
