@@ -131,9 +131,20 @@ __copyet_ss_detect_script() {
         for idx in "${!candidates[@]}"; do
             __copyet_ui_info "($((idx + 1))) ${candidates[$idx]}"
         done
+        __copyet_ui_info "(0) Cancel"
         printf '\n'
-        __copyet_ui_prompt "Select script [1-${#candidates[@]}]: "
-        if IFS= read -r choice && [[ "$choice" =~ ^[0-9]+$ ]] \
+        __copyet_ui_prompt "Select script [0-${#candidates[@]}]: "
+        if ! IFS= read -r choice; then
+            __copyet_ui_info "Cancelled."
+            return 10
+        fi
+        case "$choice" in
+            0|cancel|exit|quit|"")
+                __copyet_ui_info "Cancelled."
+                return 10
+                ;;
+        esac
+        if [[ "$choice" =~ ^[0-9]+$ ]] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#candidates[@]}" ]; then
             __COPYET_SS_TARGET="${candidates[$((choice - 1))]}"
             printf '\n'
@@ -222,7 +233,10 @@ __copyet_cmd_ss() {
     printf '\n'
 
     if [ -z "$script_path" ]; then
-        __copyet_ss_detect_script || return 1
+        local det_rc=0
+        __copyet_ss_detect_script || det_rc=$?
+        [ "$det_rc" -eq 10 ] && return 0
+        [ "$det_rc" -eq 0 ] || return "$det_rc"
         script_path="$__COPYET_SS_TARGET"
     fi
 

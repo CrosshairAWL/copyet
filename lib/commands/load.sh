@@ -2,6 +2,81 @@
 # Load a copyet module with tracked dependencies, env vars, runtime activation,
 # login-node limiter, and atomic rollback on failure.
 
+# Emits transparent warnings about pre-existing shell state (unrelated Lmod
+# Conda/Python modules or leaking PYTHONHOME/PYTHONPATH) without silently
+# mutating user-loaded Lmod modules.
+__copyet_load_warn_shell_conflicts() {
+    local mod_type="$1"
+    local provider="$2"
+    local source_ref="$3"
+    local loaded_parts=() lm="" fam="" fam_lc=""
+
+    if [ -n "${LOADEDMODULES:-}" ]; then
+        IFS=':' read -r -a loaded_parts <<< "$LOADEDMODULES"
+        if [ "${#loaded_parts[@]}" -gt 0 ]; then
+            for lm in "${loaded_parts[@]}"; do
+                [ -n "$lm" ] || continue
+                fam="${lm%%/*}"
+                fam_lc="${fam,,}"
+
+                case "$mod_type" in
+                    venv)
+                        case "$fam_lc" in
+                            *conda*|*miniforge*|*mamba*)
+                                __copyet_ui_warn "Conda Lmod module '${lm}' is already loaded in this shell. Tools missing from this venv may fall back to it; run 'module unload ${lm}' for strict isolation."
+                                ;;
+                            python|python3)
+                                if [ "$provider" != "lmod" ]; then
+                                    __copyet_ui_warn "Python Lmod module '${lm}' is already loaded in this shell; run 'module unload ${lm}' if PATH conflicts occur."
+                                fi
+                                ;;
+                        esac
+                        ;;
+                    conda)
+                        case "$fam_lc" in
+                            *conda*|*miniforge*|*mamba*)
+                                if [ "$provider" = "lmod" ] && [ -n "$source_ref" ]; then
+                                    # Same exact module (already our provider) or same family
+                                    # (handled with explicit swap+restore warning by state.sh)
+                                    if [ "$lm" = "$source_ref" ] || [ "$fam" = "${source_ref%%/*}" ]; then
+                                        continue
+                                    fi
+                                fi
+                                __copyet_ui_warn "Conda Lmod module '${lm}' is already loaded in this shell; run 'module unload ${lm}' if PATH or library conflicts occur."
+                                ;;
+                        esac
+                        ;;
+                esac
+            done
+        fi
+    fi
+
+    case "$mod_type" in
+        conda|venv)
+            if [ -n "${PYTHONHOME:-}" ]; then
+                __copyet_ui_warn "PYTHONHOME is set (${PYTHONHOME}), which can break Python environment isolation; consider 'unset PYTHONHOME'."
+            fi
+            if [ -n "${PYTHONPATH:-}" ]; then
+                __copyet_ui_warn "PYTHONPATH is set (${PYTHONPATH}); external packages may shadow packages inside this environment."
+            fi
+            ;;
+        apptainer)
+            local has_cleanenv=0 fl=""
+            if [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -gt 0 ]; then
+                for fl in "${__COPYET_MOD_FLAGS_LINES[@]}"; do
+                    case " ${fl} " in
+                        *" --cleanenv "*|*" -e "*) has_cleanenv=1; break ;;
+                    esac
+                done
+            fi
+            if [ "$has_cleanenv" -eq 0 ] && { [ -n "${PYTHONPATH:-}" ] || [ -n "${PYTHONHOME:-}" ]; }; then
+                __copyet_ui_warn "Host PYTHONPATH/PYTHONHOME is set in this shell and may leak into the container unless '--cleanenv' is used."
+            fi
+            ;;
+    esac
+    return 0
+}
+
 __copyet_cmd_load() {
     local batch_mode=0
     local query=""
@@ -94,9 +169,16 @@ __copyet_cmd_load() {
 
     # 4. Unload any active copyet module (including LN-inherited sbatch state) or foreign env
     if [ -n "${COPYET_ACTIVE_MODULE:-}" ] || [ "${COPYET_ACTIVE_LIMITER_APPLIED:-0}" = "1" ]; then
+        local prev_copyet_mod="${COPYET_ACTIVE_MODULE:-}"
         __copyet_state_rollback_all
+        if [ -n "$prev_copyet_mod" ]; then
+            __copyet_ui_info "Unloaded previous module: ${prev_copyet_mod}"
+        fi
     fi
-    __copyet_state_deactivate_foreign_env || true
+    __copyet_state_deactivate_foreign_env 1 || true
+
+    # 4b. Warn transparently about remaining pre-existing shell conflicts
+    __copyet_load_warn_shell_conflicts "$mod_type" "$__COPYET_MOD_PROVIDER" "$__COPYET_MOD_SOURCE"
 
     # 5. Begin tracked activation session
     __copyet_state_begin \

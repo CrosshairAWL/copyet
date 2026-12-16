@@ -447,6 +447,29 @@ test_create_interactive_wizard() {
     else
         fail "selecting numbered unmanaged .sif did not write module"
     fi
+
+    # Top-level Exit (0) and empty-Enter adopt cancel return 0 cleanly
+    local exit_out="" exit_rc=0
+    set +e
+    exit_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '0\n' | pyet --no-color create
+    " 2>&1)"
+    exit_rc=$?
+    set -e
+    assert_eq "$exit_rc" "0" "create top-level (0) Exit returns 0 cleanly"
+    assert_contains "$exit_out" "(0) Exit" "create domain menu shows (0) Exit"
+
+    local cancel_out="" cancel_rc=0
+    set +e
+    cancel_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '2\n2\n\n' | pyet --no-color create
+    " 2>&1)"
+    cancel_rc=$?
+    set -e
+    assert_eq "$cancel_rc" "0" "adopt empty Enter cancels cleanly with exit 0"
+    assert_contains "$cancel_out" "Cancelled." "adopt empty Enter prints Cancelled"
 }
 
 # --- Run All ---

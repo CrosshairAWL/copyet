@@ -340,10 +340,16 @@ __copyet_cmd_create() {
         __copyet_ui_info "Select environment domain:"
         __copyet_ui_info "(1) Python environment (Conda / Mamba / Venv)"
         __copyet_ui_info "(2) Container image (Apptainer / Singularity)"
+        __copyet_ui_info "(0) Exit"
         printf '\n'
-        __copyet_ui_prompt "Select [1-2]: "
-        IFS= read -r domain_sel || return 1
+        __copyet_ui_prompt "Select [0-2]: "
+        IFS= read -r domain_sel || return 0
+        domain_sel="$(__copyet_mod_trim "$domain_sel")"
         case "$domain_sel" in
+            0|exit|quit|"")
+                __copyet_ui_info "Exited."
+                return 0
+                ;;
             1|python|py)       domain="python" ;;
             2|container|sif)   domain="container" ;;
             *)
@@ -358,10 +364,16 @@ __copyet_cmd_create() {
             __copyet_ui_info "(1) Create new Conda / Mamba environment"
             __copyet_ui_info "(2) Create new Python venv"
             __copyet_ui_info "(3) Adopt existing Python environment (auto-detect)"
+            __copyet_ui_info "(0) Exit"
             printf '\n'
-            __copyet_ui_prompt "Select [1-3]: "
-            IFS= read -r action_sel || return 1
+            __copyet_ui_prompt "Select [0-3]: "
+            IFS= read -r action_sel || return 0
+            action_sel="$(__copyet_mod_trim "$action_sel")"
             case "$action_sel" in
+                0|exit|quit|"")
+                    __copyet_ui_info "Exited."
+                    return 0
+                    ;;
                 1|conda) mode="create"; mod_type="conda" ;;
                 2|venv)  mode="create"; mod_type="venv" ;;
                 3|adopt) mode="adopt" ;;
@@ -374,10 +386,16 @@ __copyet_cmd_create() {
             __copyet_ui_info "Container image action:"
             __copyet_ui_info "(1) Pull new container image (Apptainer / Singularity)"
             __copyet_ui_info "(2) Adopt existing .sif / sandbox (auto-detect)"
+            __copyet_ui_info "(0) Exit"
             printf '\n'
-            __copyet_ui_prompt "Select [1-2]: "
-            IFS= read -r action_sel || return 1
+            __copyet_ui_prompt "Select [0-2]: "
+            IFS= read -r action_sel || return 0
+            action_sel="$(__copyet_mod_trim "$action_sel")"
             case "$action_sel" in
+                0|exit|quit|"")
+                    __copyet_ui_info "Exited."
+                    return 0
+                    ;;
                 1|pull|create) mode="create"; mod_type="apptainer" ;;
                 2|adopt)       mode="adopt" ;;
                 *)
@@ -431,9 +449,9 @@ __copyet_cmd_create() {
                 if [ "$adopt_sel" = "0" ] || [ -z "$adopt_sel" ]; then
                     printf '\n'
                     if [ "$domain" = "python" ]; then
-                        __copyet_ui_read target_path "Path to existing Python env directory: " 1 || return 1
+                        __copyet_ui_read target_path "Path to existing Python env directory (Enter to cancel): " 1 || return 0
                     else
-                        __copyet_ui_read target_path "Path to existing container image (.sif or sandbox): " 1 || return 1
+                        __copyet_ui_read target_path "Path to existing container image (.sif/sandbox, Enter to cancel): " 1 || return 0
                     fi
                 elif [[ "$adopt_sel" =~ ^[0-9]+$ ]] && [ "$adopt_sel" -ge 1 ] && [ "$adopt_sel" -le "$u_limit" ]; then
                     target_path="${__COPYET_UNMANAGED_PATHS[$((adopt_sel - 1))]}"
@@ -444,17 +462,17 @@ __copyet_cmd_create() {
                 if [ "$domain" = "python" ]; then
                     __copyet_ui_info "No unmanaged Python environments detected in standard folders."
                     printf '\n'
-                    __copyet_ui_read target_path "Path to existing Python env directory: " 1 || return 1
+                    __copyet_ui_read target_path "Path to existing Python env directory (Enter to cancel): " 1 || return 0
                 else
                     __copyet_ui_info "No unmanaged container images detected in standard folders."
                     printf '\n'
-                    __copyet_ui_read target_path "Path to existing container image (.sif or sandbox): " 1 || return 1
+                    __copyet_ui_read target_path "Path to existing container image (.sif/sandbox, Enter to cancel): " 1 || return 0
                 fi
             fi
             target_path="$(__copyet_mod_trim "$target_path")"
             if [ -z "$target_path" ]; then
-                __copyet_ui_err "Target path is required."
-                return 1
+                __copyet_ui_info "Cancelled."
+                return 0
             fi
 
             if ! __copyet_detect_adopt_target "$target_path"; then

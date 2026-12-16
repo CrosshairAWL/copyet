@@ -221,14 +221,24 @@ module() {
                 echo "Lmod error: BrokenMod/1.0 not found" >&2
                 return 1
             fi
-            if [ "\$mod" = "Anaconda3/2025.06-1" ]; then
+            if [ "\$mod" = "Anaconda3/2025.06-1" ] || [ "\$mod" = "Anaconda3/2024.02-1" ]; then
                 export PATH="${CONDA_ROOT_MOCK}/bin:\$PATH"
             fi
-            if [ -z "\${LOADEDMODULES:-}" ]; then
-                export LOADEDMODULES="\$mod"
-            else
-                export LOADEDMODULES="\${LOADEDMODULES}:\${mod}"
+            # Mimic real Lmod single-version-per-family swap
+            local fam="\${mod%%/*}"
+            local new_loaded="" lm=""
+            if [ -n "\${LOADEDMODULES:-}" ]; then
+                local parts=()
+                IFS=':' read -r -a parts <<< "\$LOADEDMODULES"
+                for lm in "\${parts[@]}"; do
+                    [ -n "\$lm" ] || continue
+                    if [ "\${lm%%/*}" = "\$fam" ]; then
+                        continue
+                    fi
+                    [ -n "\$new_loaded" ] && new_loaded="\${new_loaded}:\${lm}" || new_loaded="\$lm"
+                done
             fi
+            [ -n "\$new_loaded" ] && export LOADEDMODULES="\${new_loaded}:\${mod}" || export LOADEDMODULES="\$mod"
             printf 'load:%s\n' "\$mod" >> "\${MOCK_LMOD_LOG:-/dev/null}"
             return 0
             ;;
@@ -611,6 +621,65 @@ test_switch_and_foreign_env() {
     assert_contains "$out" "AFTER_MOD_SWITCH=${VENV_A}|SWITCH_VAR=<unset>|NEW=hello_copyet" "switching modules reverts previous module env before activating next"
 }
 
+# --- 6. Swap-aware Lmod restore & transparent conflict warnings ---
+
+test_lmod_swap_and_conflict_warnings() {
+    cat > "$MOD_ROOT/pt_conda24.copyet" <<EOF
+[meta]
+schema = 1
+type = conda
+
+[runtime]
+provider = lmod
+source = Anaconda3/2024.02-1
+manager = conda
+env_path = ${CONDA_ENV_OK}
+EOF
+
+    # 1. Pre-loaded Anaconda3/2025.06-1 + pyet load venv -> transparent warning, module NOT unloaded
+    local v_out
+    v_out="$(HOME="$FIX_HOME" COPYET_LIMITER_ENABLE=0 \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK_SH'
+            source '$REPO_ROOT/init/profile.sh'
+            module load Anaconda3/2025.06-1
+            export PYTHONPATH=/tmp/custom_py
+            pyet --no-color load venv_b
+            echo \"LOADED_AFTER_VENV=\${LOADEDMODULES:-}\"
+        " 2>&1)"
+    assert_contains "$v_out" "Conda Lmod module 'Anaconda3/2025.06-1' is already loaded" "loading venv warns when Conda Lmod module is loaded"
+    assert_contains "$v_out" "PYTHONPATH is set (/tmp/custom_py)" "loading venv warns when PYTHONPATH is set"
+    assert_contains "$v_out" "LOADED_AFTER_VENV=Anaconda3/2025.06-1" "loading venv does not silently unload pre-loaded Anaconda3"
+
+    # 2. Pre-loaded Anaconda3/2025.06-1 + pyet load conda built on Anaconda3/2024.02-1 -> swap warn + restore on unload
+    local s_out
+    s_out="$(HOME="$FIX_HOME" COPYET_LIMITER_ENABLE=0 \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK_SH'
+            source '$REPO_ROOT/init/profile.sh'
+            module load Anaconda3/2025.06-1
+            pyet --no-color load pt_conda24
+            echo \"LOADED_DURING=\${LOADEDMODULES:-}\"
+            pyet --no-color unload
+            echo \"LOADED_AFTER_UNLOAD=\${LOADEDMODULES:-}\"
+        " 2>&1)"
+    assert_contains "$s_out" "Swapping pre-loaded Lmod module 'Anaconda3/2025.06-1' ->" "conda load warns transparently on same-family Lmod swap"
+    assert_contains "$s_out" "LOADED_DURING=Anaconda3/2024.02-1" "same-family Lmod module swapped cleanly during load"
+    assert_contains "$s_out" "Restored prior Lmod module: Anaconda3/2025.06-1" "unload announces restoring displaced Lmod module"
+    assert_contains "$s_out" "LOADED_AFTER_UNLOAD=Anaconda3/2025.06-1" "unload restores prior Anaconda3/2025.06-1"
+
+    # 3. Pre-loaded different Conda family (Miniforge3/24.3) + pyet load pt_conda24 -> transparent warning
+    local d_out
+    d_out="$(HOME="$FIX_HOME" COPYET_LIMITER_ENABLE=0 \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK_SH'
+            source '$REPO_ROOT/init/profile.sh'
+            module load Miniforge3/24.3
+            pyet --no-color load pt_conda24
+        " 2>&1)"
+    assert_contains "$d_out" "Conda Lmod module 'Miniforge3/24.3' is already loaded" "loading conda warns when a different Conda Lmod family is loaded"
+}
+
 # --- Run All ---
 
 test_venv_load_active_unload
@@ -618,6 +687,7 @@ test_conda_mamba_micromamba
 test_atomic_rollback_on_failure
 test_limiter_and_slurm_inherit
 test_switch_and_foreign_env
+test_lmod_swap_and_conflict_warnings
 
 printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]

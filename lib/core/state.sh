@@ -52,6 +52,7 @@ __copyet_state_begin() {
     export COPYET_ACTIVE_MANAGER="$mod_manager"
     export COPYET_ACTIVE_ENV_PATH="$mod_env_path"
     export COPYET_ACTIVE_LMOD_LOADED=""
+    export COPYET_ACTIVE_LMOD_RESTORE=""
     export COPYET_ACTIVE_PATH_PREPEND=""
     export COPYET_ACTIVE_PATH_APPEND=""
     export COPYET_ACTIVE_ENV_KEYS=""
@@ -75,6 +76,7 @@ __copyet_state_clear_all() {
     unset COPYET_ACTIVE_MANAGER
     unset COPYET_ACTIVE_ENV_PATH
     unset COPYET_ACTIVE_LMOD_LOADED
+    unset COPYET_ACTIVE_LMOD_RESTORE
     unset COPYET_ACTIVE_PATH_PREPEND
     unset COPYET_ACTIVE_PATH_APPEND
     unset COPYET_ACTIVE_ENV_KEYS
@@ -101,8 +103,30 @@ __copyet_state_lmod_is_loaded() {
     esac
 }
 
+__copyet_state_lmod_find_same_family() {
+    local target_mod="$1"
+    local family="${target_mod%%/*}"
+    local loaded_parts=() lm=""
+
+    __COPYET_STATE_DISPLACED_LMOD=""
+    [ -n "${LOADEDMODULES:-}" ] || return 1
+
+    IFS=':' read -r -a loaded_parts <<< "$LOADEDMODULES"
+    if [ "${#loaded_parts[@]}" -gt 0 ]; then
+        for lm in "${loaded_parts[@]}"; do
+            [ -n "$lm" ] || continue
+            if [ "${lm%%/*}" = "$family" ] && [ "$lm" != "$target_mod" ]; then
+                __COPYET_STATE_DISPLACED_LMOD="$lm"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
 __copyet_state_lmod_load() {
     local mod="$1"
+    local displaced=""
 
     if __copyet_state_lmod_is_loaded "$mod"; then
         return 0
@@ -113,25 +137,34 @@ __copyet_state_lmod_load() {
         return 1
     fi
 
+    if __copyet_state_lmod_find_same_family "$mod"; then
+        displaced="$__COPYET_STATE_DISPLACED_LMOD"
+        __copyet_ui_warn "Swapping pre-loaded Lmod module '${displaced}' -> '${mod}' (will restore '${displaced}' on 'pyet unload')."
+    fi
+
     if ! module load "$mod"; then
         __copyet_ui_err "Failed to load Lmod module '${mod}'."
         return 1
     fi
 
     __copyet_state_list_push "COPYET_ACTIVE_LMOD_LOADED" "$mod"
+    if [ -n "$displaced" ] && ! __copyet_state_lmod_is_loaded "$displaced"; then
+        __copyet_state_list_push "COPYET_ACTIVE_LMOD_RESTORE" "$displaced"
+    fi
     return 0
 }
 
 __copyet_state_lmod_rollback() {
     local list="${COPYET_ACTIVE_LMOD_LOADED:-}"
-    local mods=()
+    local restore_list="${COPYET_ACTIVE_LMOD_RESTORE:-}"
+    local mods=() restore_mods=()
     local line="" idx=0
 
-    [ -n "$list" ] || return 0
-
-    while IFS= read -r line; do
-        [ -n "$line" ] && mods+=("$line")
-    done <<< "$list"
+    if [ -n "$list" ]; then
+        while IFS= read -r line; do
+            [ -n "$line" ] && mods+=("$line")
+        done <<< "$list"
+    fi
 
     if [ "${#mods[@]}" -gt 0 ] && __copyet_state_lmod_available; then
         # Unload in strict LIFO reverse order
@@ -140,7 +173,26 @@ __copyet_state_lmod_rollback() {
         done
     fi
 
+    if [ -n "$restore_list" ]; then
+        while IFS= read -r line; do
+            [ -n "$line" ] && restore_mods+=("$line")
+        done <<< "$restore_list"
+    fi
+
+    if [ "${#restore_mods[@]}" -gt 0 ] && __copyet_state_lmod_available; then
+        for ((idx = ${#restore_mods[@]} - 1; idx >= 0; idx--)); do
+            if ! __copyet_state_lmod_is_loaded "${restore_mods[$idx]}"; then
+                if module load "${restore_mods[$idx]}" >/dev/null 2>&1; then
+                    __copyet_ui_info "Restored prior Lmod module: ${restore_mods[$idx]}"
+                else
+                    __copyet_ui_warn "Could not restore prior Lmod module '${restore_mods[$idx]}'."
+                fi
+            fi
+        done
+    fi
+
     export COPYET_ACTIVE_LMOD_LOADED=""
+    export COPYET_ACTIVE_LMOD_RESTORE=""
     return 0
 }
 
@@ -310,14 +362,20 @@ __copyet_state_env_rollback() {
 # --- Foreign / Existing Environment Deactivation (Standard Env Checks Only) ---
 
 __copyet_state_deactivate_foreign_env() {
+    local announce="${1:-0}"
     local deactivated=0
     local guard=0
 
     # Deactivate active Python Venv via standard $VIRTUAL_ENV
     if [ -n "${VIRTUAL_ENV:-}" ]; then
+        local prior_venv="$VIRTUAL_ENV"
         if declare -F deactivate >/dev/null 2>&1; then
+            [ "$announce" -eq 1 ] && __copyet_ui_info "Deactivating prior Python venv: ${prior_venv}"
             deactivate >/dev/null 2>&1 || true
             deactivated=1
+        fi
+        if [ -n "${VIRTUAL_ENV:-}" ]; then
+            __copyet_ui_warn "External Python venv (${VIRTUAL_ENV}) could not be deactivated automatically; PATH may still reference it."
         fi
     fi
 
@@ -327,10 +385,13 @@ __copyet_state_deactivate_foreign_env() {
         local prev_prefix="$CONDA_PREFIX"
 
         if declare -F micromamba >/dev/null 2>&1 && [ -n "${MAMBA_ROOT_PREFIX:-}" ]; then
+            [ "$announce" -eq 1 ] && __copyet_ui_info "Deactivating prior Micromamba env: ${prev_prefix}"
             micromamba deactivate >/dev/null 2>&1 || true
         elif declare -F mamba >/dev/null 2>&1; then
+            [ "$announce" -eq 1 ] && __copyet_ui_info "Deactivating prior Mamba env: ${prev_prefix}"
             mamba deactivate >/dev/null 2>&1 || true
         elif declare -F conda >/dev/null 2>&1; then
+            [ "$announce" -eq 1 ] && __copyet_ui_info "Deactivating prior Conda env: ${prev_prefix}"
             conda deactivate >/dev/null 2>&1 || true
         else
             break
@@ -342,6 +403,10 @@ __copyet_state_deactivate_foreign_env() {
             break
         fi
     done
+
+    if [ -n "${CONDA_PREFIX:-}" ]; then
+        __copyet_ui_warn "External Conda environment (${CONDA_PREFIX}) is still active and could not be deactivated automatically; run 'conda deactivate' if conflicts occur."
+    fi
 
     if [ "$deactivated" -eq 1 ]; then
         return 0

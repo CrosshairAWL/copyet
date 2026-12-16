@@ -279,27 +279,35 @@ __copyet_manage_pick_module_interactive() {
     for idx in "${!cand_ids[@]}"; do
         __copyet_ui_info "($((idx + 1))) ${cand_labels[$idx]}"
     done
+    __copyet_ui_info "(0) Cancel"
 
     local choice="" prompt_str=""
     if [ "$default_num" -gt 0 ]; then
-        prompt_str="Select module [1-${#cand_ids[@]}] (default ${default_num}, or type name): "
+        prompt_str="Select module [0-${#cand_ids[@]}] (default ${default_num}, or type name): "
     else
-        prompt_str="Select module [1-${#cand_ids[@]}] (or type name): "
+        prompt_str="Select module [0-${#cand_ids[@]}] (or type name): "
     fi
 
     printf '\n'
     __copyet_ui_prompt "$prompt_str"
-    IFS= read -r choice || return 1
+    IFS= read -r choice || return 10
     choice="$(__copyet_mod_trim "$choice")"
 
     if [ -z "$choice" ]; then
         if [ "$default_num" -gt 0 ]; then
             choice="$default_num"
         else
-            __copyet_ui_err "No module selected."
-            return 1
+            __copyet_ui_info "Cancelled."
+            return 10
         fi
     fi
+
+    case "$choice" in
+        0|cancel|exit|quit)
+            __copyet_ui_info "Cancelled."
+            return 10
+            ;;
+    esac
 
     if [[ "$choice" =~ ^[0-9]+$ ]]; then
         if [ "$choice" -lt 1 ] || [ "$choice" -gt "${#cand_ids[@]}" ]; then
@@ -1702,32 +1710,46 @@ __copyet_cmd_manage() {
         __copyet_ui_info "(2) set-default  Switch default version for a module family"
         __copyet_ui_info "(3) rename       Rename/promote a module (and optionally its target)"
         __copyet_ui_info "(4) delete       Delete a module (and optionally its target)"
+        __copyet_ui_info "(0) exit         Exit manage menu"
         printf '\n'
-        __copyet_ui_prompt "Select action [1-4]: "
+        __copyet_ui_prompt "Select action [0-4]: "
         IFS= read -r menu_sel || return 0
         menu_sel="$(__copyet_mod_trim "$menu_sel")"
+        local pick_rc=0
         case "$menu_sel" in
+            0|exit|quit|"")
+                __copyet_ui_info "Exited."
+                return 0
+                ;;
             1|edit)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || pick_rc=$?
+                [ "$pick_rc" -eq 10 ] && return 0
+                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
                 __copyet_manage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
                 return $?
                 ;;
             2|set-default)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || pick_rc=$?
+                [ "$pick_rc" -eq 10 ] && return 0
+                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
                 printf '\n'
                 __copyet_manage_set_default "$__COPYET_EM_ROOT" "$m1"
                 return $?
                 ;;
             3|rename)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || pick_rc=$?
+                [ "$pick_rc" -eq 10 ] && return 0
+                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
                 __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$m1"
                 return $?
                 ;;
             4|delete)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || pick_rc=$?
+                [ "$pick_rc" -eq 10 ] && return 0
+                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
                 __copyet_manage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
                 return $?
@@ -1870,9 +1892,11 @@ __copyet_cmd_manage() {
     # offer the numbered module picker instead of failing with a usage error.
     local target_mod="${pos_args[0]:-}"
     if [ -z "$target_mod" ] && [ -t 0 ]; then
-        local need_ver=0
+        local need_ver=0 pick_rc=0
         [ "$action" = "set-default" ] && need_ver=1
-        __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" "$need_ver" || return 1
+        __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" "$need_ver" || pick_rc=$?
+        [ "$pick_rc" -eq 10 ] && return 0
+        [ "$pick_rc" -eq 0 ] || return "$pick_rc"
         target_mod="$__COPYET_EM_PICKED_MOD"
     fi
 

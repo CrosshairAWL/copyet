@@ -338,7 +338,19 @@ EOF
             printf '1\n\n2\n1\n0\n3\n1\n/opt/mytools/bin\n\n0\n4\n1\nNEW_K1=val1\nNEW_K2=val2\n\n0\n1\n' | pyet --no-color manage
         " 2>&1)"
     assert_contains "$menu_out" "| pyet manage ---" "manage displays bordered splash card"
+    assert_contains "$menu_out" "(0) exit" "manage top-level menu shows (0) exit"
     assert_contains "$menu_out" "myml/v1" "manage picker lists user modules"
+
+    local m_exit_out="" m_exit_rc=0
+    set +e
+    m_exit_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '0\n' | pyet --no-color manage
+    " 2>&1)"
+    m_exit_rc=$?
+    set -e
+    assert_eq "$m_exit_rc" "0" "manage top-level (0) exit returns 0 cleanly"
+    assert_contains "$m_exit_out" "Exited." "manage top-level (0) exit prints Exited"
     assert_contains "$menu_out" "(active)" "manage picker marks active module"
     assert_contains "$menu_out" "Detected newly loaded in this shell: OpenMPI/5.0.3" "interactive edit detects newly loaded shell Lmod modules"
     assert_contains "$menu_out" "run 'pyet load myml/v1' to reload" "interactive edit reminds to reload when editing active module"
