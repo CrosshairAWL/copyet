@@ -136,15 +136,15 @@ __copyet_doctor_check_module_file() {
     __COPYET_DOC_WARNINGS=$((__COPYET_DOC_WARNINGS + warns))
 
     if [ "$errs" -eq 0 ] && [ "$warns" -eq 0 ]; then
-        __copyet_ui_ok "${mod_id} [${__COPYET_MOD_TYPE}] (${file})"
+        __copyet_ui_ok "${mod_id} $(__copyet_ui_type_badge "$__COPYET_MOD_TYPE") (${file})"
         return 0
     fi
 
     local m=""
     if [ "$errs" -gt 0 ]; then
-        __copyet_ui_err "${mod_id} [${__COPYET_MOD_TYPE:-invalid}] (${file})"
+        __copyet_ui_err "${mod_id} $(__copyet_ui_type_badge "${__COPYET_MOD_TYPE:-invalid}") (${file})"
     else
-        __copyet_ui_warn "${mod_id} [${__COPYET_MOD_TYPE:-invalid}] (${file})"
+        __copyet_ui_warn "${mod_id} $(__copyet_ui_type_badge "${__COPYET_MOD_TYPE:-invalid}") (${file})"
     fi
     for m in "${msgs[@]}"; do
         __copyet_ui_info "  ${m}"
@@ -196,7 +196,7 @@ __copyet_doctor_system_report() {
     if [ "${#__COPYET_DET_LABELS[@]}" -gt 0 ]; then
         local lbl=""
         for lbl in "${__COPYET_DET_LABELS[@]}"; do
-            __copyet_ui_kv "Conda" "$lbl"
+            __copyet_ui_kv "Conda" "$(__copyet_ui_style_trailing_badge "$lbl")"
         done
     else
         __copyet_ui_kv "Conda" "<none detected>"
@@ -206,7 +206,7 @@ __copyet_doctor_system_report() {
     if [ "${#__COPYET_DET_LABELS[@]}" -gt 0 ]; then
         local lbl=""
         for lbl in "${__COPYET_DET_LABELS[@]}"; do
-            __copyet_ui_kv "Python" "$lbl"
+            __copyet_ui_kv "Python" "$(__copyet_ui_style_trailing_badge "$lbl")"
         done
     else
         __copyet_ui_kv "Python" "<none detected>"
@@ -216,7 +216,7 @@ __copyet_doctor_system_report() {
     if [ "${#__COPYET_DET_LABELS[@]}" -gt 0 ]; then
         local lbl=""
         for lbl in "${__COPYET_DET_LABELS[@]}"; do
-            __copyet_ui_kv "Container" "$lbl"
+            __copyet_ui_kv "Container" "$(__copyet_ui_style_trailing_badge "$lbl")"
         done
     else
         __copyet_ui_kv "Container" "<none detected>"

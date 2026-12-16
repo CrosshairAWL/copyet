@@ -1,16 +1,6 @@
 # shellcheck shell=bash
 # List available copyet modules across COPYET_MODULEPATH with optional --tag filter.
 
-__copyet_list_type_color() {
-    local mod_type="$1"
-    case "$mod_type" in
-        conda)     printf '%s' "${__COPYET_C_GREEN:-}" ;;
-        venv)      printf '%s' "${__COPYET_C_CYAN:-}" ;;
-        apptainer) printf '%s' "${__COPYET_C_MAGENTA:-}" ;;
-        *)         printf '%s' "${__COPYET_C_RED:-}" ;;
-    esac
-}
-
 __copyet_list_has_tag() {
     local want_lc="${1,,}"
     local tag=""
@@ -130,7 +120,7 @@ __copyet_cmd_list() {
                 for idx in "${!matched_labels[@]}"; do
                     label="${matched_labels[$idx]}"
                     mod_type="${matched_types[$idx]}"
-                    color="$(__copyet_list_type_color "$mod_type")"
+                    color="$(__copyet_ui_type_color "$mod_type")"
                     printf '  %-*s  %s[%s]%s\n' \
                         "$max_w" "$label" \
                         "$color" "$mod_type" "${__COPYET_C_RESET:-}"

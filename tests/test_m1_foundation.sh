@@ -430,6 +430,27 @@ test_ui_wrapping() {
     else
         fail "unexpected plain menu output: $menu_plain_out"
     fi
+
+    local badge_col_out="" badge_plain_out=""
+    badge_col_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 1
+        printf 'C=%s\n' \"\$(__copyet_ui_type_badge conda)\"
+        printf 'V=%s\n' \"\$(__copyet_ui_type_badge venv)\"
+        printf 'A=%s\n' \"\$(__copyet_ui_type_badge apptainer)\"
+        printf 'L=%s\n' \"\$(__copyet_ui_style_trailing_badge 'lmod (Anaconda3/2025.06-1) [mamba]')\"
+    ")"
+    assert_contains "$badge_col_out" $'C=\033[32m[conda]\033[0m' "conda badge uses green"
+    assert_contains "$badge_col_out" $'V=\033[36m[venv]\033[0m' "venv badge uses cyan"
+    assert_contains "$badge_col_out" $'A=\033[35m[apptainer]\033[0m' "apptainer badge uses magenta"
+    assert_contains "$badge_col_out" $'L=lmod (Anaconda3/2025.06-1) \033[32m[mamba]\033[0m' "trailing provider badge uses green for mamba"
+
+    badge_plain_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_style_trailing_badge 'system (/usr/bin/python3) [venv]'
+    ")"
+    assert_eq "$badge_plain_out" "system (/usr/bin/python3) [venv]" "trailing badge emits plain text when color disabled"
 }
 
 # --- Run All ---

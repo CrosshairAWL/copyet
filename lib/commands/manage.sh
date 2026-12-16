@@ -248,7 +248,7 @@ __copyet_manage_pick_module_interactive() {
 
             local label="$id"
             [ "$is_def" -eq 1 ] && label="${label} (D)"
-            [ -n "$mtype" ] && label="${label}  [${mtype}]"
+            [ -n "$mtype" ] && label="${label}  $(__copyet_ui_type_badge "$mtype")"
             if [ -n "$active_mod" ] && [ "$id" = "$active_mod" ]; then
                 label="${label}  ${__COPYET_C_GREEN:-}(active)${__COPYET_C_RESET:-}"
                 default_num=$(( ${#cand_ids[@]} + 1 ))
@@ -809,7 +809,7 @@ __copyet_manage_edit_interactive_menu() {
         local tags_sum="${__COPYET_MOD_TAGS:-<none>}"
 
         local box_lines=(
-            "Type      : ${__COPYET_MOD_TYPE:-unknown} (${__COPYET_MOD_PROVIDER:-none}: ${__COPYET_MOD_SOURCE:-none})"
+            "Type      : $(__copyet_ui_type_text "${__COPYET_MOD_TYPE:-unknown}") (${__COPYET_MOD_PROVIDER:-none}: ${__COPYET_MOD_SOURCE:-none})"
             "Lmod deps : ${lmod_sum}"
             "PATH      : ${path_sum}"
             "Env vars  : ${env_sum}"
@@ -1188,7 +1188,7 @@ __copyet_manage_rename_interactive() {
     env_path="${__COPYET_MOD_ENV_PATH:-}"
 
     printf '\n'
-    __copyet_ui_header "Rename '${old_id}' [${mod_type}]"
+    __copyet_ui_header "Rename '${old_id}' $(__copyet_ui_type_badge "$mod_type")"
 
     case "$mod_type" in
         apptainer)

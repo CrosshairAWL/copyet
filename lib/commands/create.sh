@@ -77,7 +77,7 @@ __copyet_create_pick_provider_interactive() {
     printf '\n'
     __copyet_ui_header "Detected ${mod_type} providers:"
     for idx in "${!__COPYET_DET_PROVIDERS[@]}"; do
-        __copyet_ui_info "($((idx + 1))) ${__COPYET_DET_LABELS[$idx]}"
+        __copyet_ui_info "($((idx + 1))) $(__copyet_ui_style_trailing_badge "${__COPYET_DET_LABELS[$idx]}")"
     done
     printf '\n'
     __copyet_ui_prompt "Select provider [1-${#__COPYET_DET_PROVIDERS[@]}] (default 1): "
@@ -434,7 +434,7 @@ __copyet_cmd_create() {
                         local tilde='~'
                         u_disp="${tilde}/${u_disp#"${HOME}/"}"
                     fi
-                    __copyet_ui_info "($((u_idx + 1))) ${u_disp}  [${__COPYET_UNMANAGED_TYPES[$u_idx]}]"
+                    __copyet_ui_info "($((u_idx + 1))) ${u_disp}  $(__copyet_ui_type_badge "${__COPYET_UNMANAGED_TYPES[$u_idx]}")"
                 done
                 if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$u_limit" ]; then
                     __copyet_ui_info "... showing ${u_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter path manually for others)"
@@ -493,9 +493,9 @@ __copyet_cmd_create() {
                 __copyet_ui_warn "Path looks like a '${mod_type}' environment; continuing adoption as '${mod_type}'."
             fi
 
-            __copyet_ui_kv "Detected target" "$mod_type" 16
+            __copyet_ui_kv "Detected target" "$(__copyet_ui_type_text "$mod_type")" 16
             __copyet_ui_kv "Inferred history" "$__COPYET_ADOPT_HINT" 16
-            __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) [${manager}]" 16
+            __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) $(__copyet_ui_type_badge "$manager")" 16
 
             printf '\n'
             if [ "$__COPYET_ADOPT_AMBIGUOUS" -eq 1 ]; then
@@ -797,7 +797,7 @@ __copyet_cmd_create() {
         [ -n "$source_ref" ] || source_ref="$__COPYET_ADOPT_SOURCE"
         [ -n "$manager" ] || manager="$__COPYET_ADOPT_MANAGER"
 
-        __copyet_ui_kv "Detected target" "${mod_type} (${__COPYET_ADOPT_HINT})" 16
+        __copyet_ui_kv "Detected target" "$(__copyet_ui_type_text "$mod_type") (${__COPYET_ADOPT_HINT})" 16
         if [ "$__COPYET_ADOPT_AMBIGUOUS" -eq 1 ] && [ "$auto_yes" -eq 0 ]; then
             __copyet_ui_warn "Original creator missing/ambiguous; using detected provider: ${provider} (${source_ref}) [${manager}]"
         fi

@@ -28,7 +28,7 @@ __copyet_cmd_active() {
     fi
 
     __copyet_ui_header "Active copyet module: ${COPYET_ACTIVE_MODULE}"
-    __copyet_ui_kv "Type" "${COPYET_ACTIVE_TYPE:-unknown}"
+    __copyet_ui_kv "Type" "$(__copyet_ui_type_text "${COPYET_ACTIVE_TYPE:-unknown}")"
     __copyet_ui_kv "Manager" "${COPYET_ACTIVE_MANAGER:-unknown}"
     __copyet_ui_kv "Provider" "${COPYET_ACTIVE_PROVIDER:-unknown} (${COPYET_ACTIVE_SOURCE:-none})"
     __copyet_ui_kv "Target" "${COPYET_ACTIVE_ENV_PATH:-unknown}"

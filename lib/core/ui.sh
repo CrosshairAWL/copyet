@@ -43,6 +43,40 @@ __copyet_ui_init() {
     fi
 }
 
+__copyet_ui_type_color() {
+    local t="${1:-}"
+    case "$t" in
+        conda|mamba|micromamba) printf '%s' "${__COPYET_C_GREEN:-}" ;;
+        venv)                   printf '%s' "${__COPYET_C_CYAN:-}" ;;
+        apptainer|singularity)  printf '%s' "${__COPYET_C_MAGENTA:-}" ;;
+        *)                      printf '%s' "${__COPYET_C_RED:-}" ;;
+    esac
+}
+
+__copyet_ui_type_text() {
+    local t="${1:-unknown}"
+    local col=""
+    col="$(__copyet_ui_type_color "$t")"
+    printf '%s%s%s' "$col" "$t" "${__COPYET_C_RESET:-}"
+}
+
+__copyet_ui_type_badge() {
+    local t="${1:-unknown}"
+    local col=""
+    col="$(__copyet_ui_type_color "$t")"
+    printf '%s[%s]%s' "$col" "$t" "${__COPYET_C_RESET:-}"
+}
+
+# Highlights a trailing runtime badge such as "[conda]", "[venv]", "[apptainer]".
+__copyet_ui_style_trailing_badge() {
+    local text="$1"
+    if [[ "$text" =~ ^(.*)\[(conda|mamba|micromamba|venv|apptainer|singularity)\]$ ]]; then
+        printf '%s%s' "${BASH_REMATCH[1]}" "$(__copyet_ui_type_badge "${BASH_REMATCH[2]}")"
+    else
+        printf '%s' "$text"
+    fi
+}
+
 __copyet_ui_header() {
     local title="$1"
     printf '| %s%s%s\n' "${__COPYET_C_BOLD:-}" "$title" "${__COPYET_C_RESET:-}"

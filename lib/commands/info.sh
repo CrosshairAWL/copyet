@@ -98,7 +98,7 @@ __copyet_cmd_info() {
             __copyet_ui_warn "Schema warning: ${__COPYET_MOD_ERROR}"
         fi
 
-        __copyet_ui_kv "Type" "${__COPYET_MOD_TYPE:-<missing>}"
+        __copyet_ui_kv "Type" "$(__copyet_ui_type_text "${__COPYET_MOD_TYPE:-<missing>}")"
 
         prov_str="${__COPYET_MOD_PROVIDER:-<missing>}"
         if [ -n "${__COPYET_MOD_SOURCE:-}" ] && [ "$__COPYET_MOD_SOURCE" != "none" ]; then

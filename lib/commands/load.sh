@@ -263,7 +263,7 @@ __copyet_cmd_load() {
 
     # For interactive Apptainer sessions (M4), runtime_apptainer_load cleans up on shell exit
     if [ -n "${COPYET_ACTIVE_MODULE:-}" ]; then
-        __copyet_ui_ok "Loaded ${COPYET_ACTIVE_MODULE} [${COPYET_ACTIVE_TYPE}]"
+        __copyet_ui_ok "Loaded ${COPYET_ACTIVE_MODULE} $(__copyet_ui_type_badge "$COPYET_ACTIVE_TYPE")"
         if [ "${COPYET_ACTIVE_LIMITER_APPLIED:-0}" = "1" ]; then
             __copyet_ui_kv "Limiter" "active (${COPYET_ACTIVE_LIMITER_CORES:-4} threads; login node)"
         fi

@@ -220,7 +220,7 @@ __copyet_apptainer_run_interactive() {
     local saved_int_trap="" saved_term_trap=""
     local run_rc=0 exited_by_shim=0
 
-    __copyet_ui_kv "Activating" "${COPYET_ACTIVE_MODULE:-unknown} [apptainer]"
+    __copyet_ui_kv "Activating" "${COPYET_ACTIVE_MODULE:-unknown} $(__copyet_ui_type_badge "apptainer")"
 
     # Preview GPU detection before prompting for extra flags
     __copyet_apptainer_detect_gpu
