@@ -219,7 +219,7 @@ __copyet_complete() {
                         ;;
                     edit)
                         if [[ "$cur" == -* ]]; then
-                            mapfile -t COMPREPLY < <(compgen -W "--editor --tags --info --provider --source --add-lmod --rm-lmod --add-env --rm-env --add-flag --rm-flag --global -h --help" -- "$cur")
+                            mapfile -t COMPREPLY < <(compgen -W "--editor --tags --info --provider --source --add-lmod --rm-lmod --add-path-prepend --add-path-append --add-env --rm-env --add-flag --rm-flag --global -h --help" -- "$cur")
                         else
                             local umods=""
                             umods="$(__copyet_complete_list_modules "user")"

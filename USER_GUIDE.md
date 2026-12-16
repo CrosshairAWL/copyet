@@ -201,17 +201,15 @@ Path to existing Python env directory:
 Confirm provider? [Y/n]: y
 
 Module name (e.g., myenv or app/1.0): exp/01
-Optional tags (comma-separated): ml, cpu
-
-Add Lmod / PATH / env dependencies? [y/N]: n
-Short description (optional): Legacy experiment environment
+Optional tags (comma-separated, Enter to skip): ml, cpu
+Short description (optional, Enter to skip): Legacy experiment environment
 
 Set as default version for 'exp'? [y/N]: y
 
 | [OK] Module created: ~/.local/share/copyet/modules/exp/01.copyet
 ```
 
-For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version you enter to match your target packages, e.g., `3.11`/`3.12`), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and previews `~/.conda/envs/<slug>` as the default path.
+For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version you enter to match your target packages, e.g., `3.11`/`3.12`), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and offers an explicit **Default (`~/.conda/envs/<slug>`) vs. Custom** storage choice. Attach extra Lmod modules, `PATH` entries, or `[env]` variables afterward via `pyet envmanage edit`.
 
 ### Non-Interactive Examples
 
@@ -242,7 +240,9 @@ pyet envcreate --mode adopt --path /opt/copyet/images/af2.sif \
 
 ## 5. Manage Versions, Metadata & Cleanup (`envmanage`)
 
-Run **`pyet envmanage`** for the interactive menu, or invoke actions directly:
+Run **`pyet envmanage`** for the interactive menu with a numbered user-module picker (no manual module-name typing required; defaults to the currently active module), or invoke actions directly:
+
+- Interactive **`pyet envmanage edit`** opens a menu-driven editor supporting **1-click import of Lmod modules you loaded on the fly**, searchable `module avail` selection, `<TAB>`-completed `PATH` entries, multi-line `[env]` variables, container `[flags]`, tags/description, and `$EDITOR` validation.
 
 ```bash
 # Switch default version (atomically updates <name>/default symlink)

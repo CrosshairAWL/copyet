@@ -288,6 +288,46 @@ EOF
     set -e
     assert_eq "$rc" "1" "edit --editor rejects invalid post-edit schema"
     assert_contains "$(cat "$USER_MODS/myml/v1.copyet")" "schema = 1" "rejected edit --editor leaves live module intact"
+
+    # Interactive menu-driven edit via top-level `pyet envmanage` picker:
+    # Action 1 (edit) -> Enter (defaults to active myml/v1!) ->
+    #   2 (Lmod) -> 1 (import newly loaded OpenMPI/5.0.3) -> 0 (back) ->
+    #   3 (PATH) -> 1 (prepend) -> /opt/mytools/bin -> blank -> 0 (back) ->
+    #   4 (Env)  -> 1 (add) -> NEW_K1=val1 -> NEW_K2=val2 -> blank -> 0 (back) ->
+    #   1 (Save & exit)
+    local menu_out
+    menu_out="$(HOME="$FIX_HOME" \
+        COPYET_ACTIVE_MODULE="myml/v1" \
+        COPYET_ACTIVE_LMOD_LOADED="CUDA/12.4.0" \
+        LOADEDMODULES="CUDA/12.4.0:OpenMPI/5.0.3" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '1\n\n2\n1\n0\n3\n1\n/opt/mytools/bin\n\n0\n4\n1\nNEW_K1=val1\nNEW_K2=val2\n\n0\n1\n' | pyet --no-color envmanage
+        " 2>&1)"
+    assert_contains "$menu_out" "| pyet envmanage ---" "envmanage displays bordered splash card"
+    assert_contains "$menu_out" "myml/v1" "envmanage picker lists user modules"
+    assert_contains "$menu_out" "(active)" "envmanage picker marks active module"
+    assert_contains "$menu_out" "Detected newly loaded in this shell: OpenMPI/5.0.3" "interactive edit detects newly loaded shell Lmod modules"
+    assert_contains "$menu_out" "run 'pyet load myml/v1' to reload" "interactive edit reminds to reload when editing active module"
+
+    local menu_txt
+    menu_txt="$(cat "$USER_MODS/myml/v1.copyet")"
+    assert_contains "$menu_txt" "lmod = OpenMPI/5.0.3" "interactive edit imported newly loaded Lmod dep"
+    assert_contains "$menu_txt" "path_prepend = /opt/mytools/bin" "interactive edit added path_prepend"
+    assert_contains "$menu_txt" "NEW_K1 = val1" "interactive edit added first env var"
+    assert_contains "$menu_txt" "NEW_K2 = val2" "interactive edit added second env var"
+
+    # Interactive discard (0) leaves file unchanged
+    HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '4\n1\nDISCARD_ME=nope\n\n0\n0\n' | pyet --no-color envmanage edit myml/v1 >/dev/null
+    "
+    if [[ "$(cat "$USER_MODS/myml/v1.copyet")" != *"DISCARD_ME"* ]]; then
+        pass "interactive edit discard (0) leaves module unchanged"
+    else
+        fail "interactive edit discard wrote changes unexpectedly"
+    fi
 }
 
 # --- 3. delete (module-only, --delete-target, shared warn, dangling default & empty dir cleanup) ---

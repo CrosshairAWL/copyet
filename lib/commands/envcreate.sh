@@ -391,11 +391,10 @@ __copyet_cmd_envcreate() {
         if [ "$mode" = "adopt" ]; then
             printf '\n'
             if [ "$domain" = "python" ]; then
-                __copyet_ui_prompt "Path to existing Python env directory: "
+                __copyet_ui_read target_path "Path to existing Python env directory: " 1 || return 1
             else
-                __copyet_ui_prompt "Path to existing container image (.sif or sandbox): "
+                __copyet_ui_read target_path "Path to existing container image (.sif or sandbox): " 1 || return 1
             fi
-            IFS= read -r target_path || return 1
             target_path="$(__copyet_mod_trim "$target_path")"
             if [ -z "$target_path" ]; then
                 __copyet_ui_err "Target path is required."
@@ -506,13 +505,34 @@ __copyet_cmd_envcreate() {
             fi
         fi
 
-        # Resolve target module root early so we can validate module name & collisions immediately
+        # Resolve target module root early so we can list existing modules & validate immediately
         local check_root=""
         if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
             local check_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
             check_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${check_cat}"
         else
             check_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+        fi
+
+        if [ -d "$check_root" ]; then
+            __copyet_registry_scan_root "$check_root" >/dev/null 2>&1 || true
+            if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
+                local existing_summary="" ex_id="" ex_cnt=0
+                for ex_id in "${__COPYET_SCAN_IDS[@]}"; do
+                    if [ "$ex_cnt" -ge 12 ]; then
+                        existing_summary="${existing_summary}, ... (+$(( ${#__COPYET_SCAN_IDS[@]} - ex_cnt )) more)"
+                        break
+                    fi
+                    if [ -z "$existing_summary" ]; then
+                        existing_summary="$ex_id"
+                    else
+                        existing_summary="${existing_summary}, ${ex_id}"
+                    fi
+                    ex_cnt=$((ex_cnt + 1))
+                done
+                printf '\n'
+                __copyet_ui_info "Existing modules: ${existing_summary}"
+            fi
         fi
 
         while true; do
@@ -587,8 +607,7 @@ __copyet_cmd_envcreate() {
                     ;;
                 2)
                     printf '\n'
-                    __copyet_ui_prompt "Custom path: "
-                    IFS= read -r target_path || return 1
+                    __copyet_ui_read target_path "Custom path: " 1 || return 1
                     target_path="$(__copyet_mod_trim "$target_path")"
                     if [ -z "$target_path" ]; then
                         __copyet_ui_err "Custom path cannot be empty."
@@ -605,28 +624,6 @@ __copyet_cmd_envcreate() {
         printf '\n'
         __copyet_ui_prompt "Optional tags (comma-separated, Enter to skip): "
         IFS= read -r tags || tags=""
-
-        printf '\n'
-        if __copyet_ui_confirm "Add Lmod / PATH / env dependencies?" "n"; then
-            local dep_in=""
-            printf '\n'
-            __copyet_ui_prompt "Lmod modules (space-separated, Enter to skip): "
-            IFS= read -r dep_in || dep_in=""
-            if [ -n "$dep_in" ]; then
-                local lmod_parts=() lm=""
-                read -r -a lmod_parts <<< "$dep_in"
-                for lm in "${lmod_parts[@]}"; do
-                    [ -n "$lm" ] && deps_lmod+=("$lm")
-                done
-            fi
-            printf '\n'
-            __copyet_ui_prompt "Extra env var (KEY=VAL, Enter to skip): "
-            IFS= read -r dep_in || dep_in=""
-            if [[ "$dep_in" == *=* ]]; then
-                env_keys+=("${dep_in%%=*}")
-                env_vals+=("${dep_in#*=}")
-            fi
-        fi
 
         printf '\n'
         __copyet_ui_prompt "Short description (optional, Enter to skip): "
@@ -918,6 +915,7 @@ __copyet_cmd_envcreate() {
         "$act_line" \
         "Deactivate : pyet unload" \
         "Inspect    : pyet info ${mod_name}" \
+        "Customize  : pyet envmanage edit ${mod_name}" \
         "$note1" \
         "$note2"
 

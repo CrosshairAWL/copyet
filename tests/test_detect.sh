@@ -342,7 +342,7 @@ test_envcreate_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n3\n%s\ny\nexp/01\nml, cpu\nn\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
+            printf '1\n3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
         ")"
 
     assert_contains "$out" "| pyet envcreate ---" "wizard displays bordered splash card"
@@ -352,6 +352,7 @@ test_envcreate_interactive_wizard() {
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
     assert_contains "$out" "| Ready to Use ---" "wizard prints Ready to Use activation box"
     assert_contains "$out" "pyet load exp/01" "Ready to Use box displays pyet load command"
+    assert_contains "$out" "pyet envmanage edit exp/01" "Ready to Use box points to envmanage edit for customization"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
 
     # Python domain (1) -> Create Conda (1) -> provider 1 -> default Python (latest) -> default channel (conda-forge)
@@ -361,9 +362,10 @@ test_envcreate_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nn\nWizard conda env\ny\n' | pyet --no-color envcreate
+            printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nWizard conda env\ny\n' | pyet --no-color envcreate
         " 2>&1)"
     assert_contains "$cout" "Tip: Match Python to the packages you plan to install" "wizard shows Python version compatibility tip"
+    assert_contains "$cout" "Existing modules:" "wizard displays existing user modules before Module name prompt"
     assert_contains "$cout" "Module 'exp/01' already exists" "wizard catches existing module name immediately and re-prompts"
     assert_contains "$cout" "(1) Default: ~/.conda/envs/wizconda_1.0" "wizard offers explicit Default vs Custom storage choice"
     assert_contains "$cout" "Use 'pyet load' (not 'conda activate')" "Ready to Use box warns to use pyet load instead of conda activate"
@@ -380,7 +382,7 @@ test_envcreate_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\nn\n\nn\n1\n' | pyet --no-color envcreate
+            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\n\nn\n1\n' | pyet --no-color envcreate
         " 2>&1)"
     assert_contains "$tout" "Retry with conda-forge" "wizard detects CondaToSNonInteractiveError and offers recovery"
     if [ -d "${FIX_HOME}/.conda/envs/wiztos_1.0/conda-meta" ]; then

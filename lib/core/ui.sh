@@ -94,6 +94,33 @@ __copyet_ui_prompt() {
     printf '%s%s%s%s' "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" "$text" "${__COPYET_C_RESET:-}"
 }
 
+# Reads a line into caller variable name via printf -v.
+# When enable_readline=1 on an interactive TTY, enables Readline (<TAB> paths + arrows).
+__copyet_ui_read() {
+    local out_var="$1"
+    local prompt_text="$2"
+    local enable_readline="${3:-0}"
+    local reply=""
+
+    if [ "$enable_readline" -eq 1 ] && [ -t 0 ]; then
+        local rl_prompt="$prompt_text"
+        if [ -n "${__COPYET_C_CYAN:-}" ]; then
+            rl_prompt=$'\001'"${__COPYET_C_BOLD}${__COPYET_C_CYAN}"$'\002'"${prompt_text}"$'\001'"${__COPYET_C_RESET}"$'\002'
+        fi
+        if ! IFS= read -er -p "$rl_prompt" reply; then
+            return 1
+        fi
+    else
+        __copyet_ui_prompt "$prompt_text"
+        if ! IFS= read -r reply; then
+            return 1
+        fi
+    fi
+
+    printf -v "$out_var" '%s' "$reply"
+    return 0
+}
+
 __copyet_ui_visible_len() {
     local s="$1"
     local plain=""

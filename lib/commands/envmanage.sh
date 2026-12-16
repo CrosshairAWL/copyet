@@ -25,12 +25,14 @@ Edit Field Flags (non-interactive):
   --info <text>          Replace [info] description
   --provider <prov>      Update [runtime] provider
   --source <src>         Update [runtime] source
-  --add-lmod <mod>       Add Lmod dependency
-  --rm-lmod <mod>        Remove Lmod dependency
-  --add-env <KEY=VAL>    Add or update [env] entry
-  --rm-env <KEY>         Remove [env] entry
-  --add-flag <line>      Add [flags] line
-  --rm-flag <line>       Remove [flags] line
+  --add-lmod <mod>          Add Lmod dependency
+  --rm-lmod <mod>           Remove Lmod dependency
+  --add-path-prepend <dir>  Add PATH prepend directory
+  --add-path-append <dir>   Add PATH append directory
+  --add-env <KEY=VAL>       Add or update [env] entry
+  --rm-env <KEY>            Remove [env] entry
+  --add-flag <line>         Add [flags] line
+  --rm-flag <line>          Remove [flags] line
 EOF
 }
 
@@ -173,6 +175,688 @@ __copyet_envmanage_safe_delete_path() {
     fi
 
     rm -rf -- "$norm"
+}
+
+# --- Interactive Module Picker & Lmod Helpers ---
+
+# Scans scope_root and prompts user to pick a module by number (or name).
+# Populates __COPYET_EM_PICKED_MOD. Set only_versioned=1 to filter to <name>/<ver>.
+__copyet_envmanage_pick_module_interactive() {
+    local scope_root="$1"
+    local only_versioned="${2:-0}"
+    local idx=0 id="" f="" mtype="" is_def=0
+    local cand_ids=()
+    local cand_labels=()
+    local default_num=0
+    local active_mod="${COPYET_ACTIVE_MODULE:-}"
+
+    __COPYET_EM_PICKED_MOD=""
+
+    if [ ! -d "$scope_root" ]; then
+        __copyet_ui_err "No modules directory found at: ${scope_root}"
+        return 1
+    fi
+
+    __copyet_registry_scan_root "$scope_root" >/dev/null 2>&1 || true
+    if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
+        for idx in "${!__COPYET_SCAN_IDS[@]}"; do
+            id="${__COPYET_SCAN_IDS[$idx]}"
+            f="${__COPYET_SCAN_FILES[$idx]}"
+            is_def="${__COPYET_SCAN_IS_DEFAULT[$idx]:-0}"
+
+            if [ "$only_versioned" -eq 1 ]; then
+                case "$id" in
+                    */*) ;;
+                    *) continue ;;
+                esac
+            fi
+
+            mtype=""
+            if __copyet_mod_read_meta "$f" 2>/dev/null; then
+                mtype="$__COPYET_META_TYPE"
+            fi
+
+            local label="$id"
+            [ "$is_def" -eq 1 ] && label="${label} (D)"
+            [ -n "$mtype" ] && label="${label}  [${mtype}]"
+            if [ -n "$active_mod" ] && [ "$id" = "$active_mod" ]; then
+                label="${label}  ${__COPYET_C_GREEN:-}(active)${__COPYET_C_RESET:-}"
+                default_num=$(( ${#cand_ids[@]} + 1 ))
+            fi
+
+            cand_ids+=("$id")
+            cand_labels+=("$label")
+        done
+    fi
+
+    if [ "${#cand_ids[@]}" -eq 0 ]; then
+        if [ "$only_versioned" -eq 1 ]; then
+            __copyet_ui_err "No versioned (<name>/<version>) modules found in ${scope_root}."
+        else
+            __copyet_ui_err "No modules found in ${scope_root} (create one with 'pyet envcreate')."
+        fi
+        return 1
+    fi
+
+    local display_root="$scope_root"
+    if [ -n "${HOME:-}" ] && [[ "$display_root" == "${HOME}/"* ]]; then
+        local tilde='~'
+        display_root="${tilde}/${display_root#"${HOME}/"}"
+    fi
+
+    printf '\n'
+    __copyet_ui_header "Your modules (${display_root}):"
+    for idx in "${!cand_ids[@]}"; do
+        __copyet_ui_info "($((idx + 1))) ${cand_labels[$idx]}"
+    done
+
+    local choice="" prompt_str=""
+    if [ "$default_num" -gt 0 ]; then
+        prompt_str="Select module [1-${#cand_ids[@]}] (default ${default_num}, or type name): "
+    else
+        prompt_str="Select module [1-${#cand_ids[@]}] (or type name): "
+    fi
+
+    printf '\n'
+    __copyet_ui_prompt "$prompt_str"
+    IFS= read -r choice || return 1
+    choice="$(__copyet_mod_trim "$choice")"
+
+    if [ -z "$choice" ]; then
+        if [ "$default_num" -gt 0 ]; then
+            choice="$default_num"
+        else
+            __copyet_ui_err "No module selected."
+            return 1
+        fi
+    fi
+
+    if [[ "$choice" =~ ^[0-9]+$ ]]; then
+        if [ "$choice" -lt 1 ] || [ "$choice" -gt "${#cand_ids[@]}" ]; then
+            __copyet_ui_err "Invalid module selection: '${choice}'"
+            return 1
+        fi
+        __COPYET_EM_PICKED_MOD="${cand_ids[$((choice - 1))]}"
+    else
+        __COPYET_EM_PICKED_MOD="$choice"
+    fi
+    return 0
+}
+
+__copyet_envmanage_lmod_contains() {
+    local needle="$1"
+    local m=""
+    if [ "${#__COPYET_MOD_DEPS_LMOD[@]}" -gt 0 ]; then
+        for m in "${__COPYET_MOD_DEPS_LMOD[@]}"; do
+            [ "$m" = "$needle" ] && return 0
+        done
+    fi
+    return 1
+}
+
+# Detects Lmod modules loaded in the caller's shell beyond what copyet loaded
+# and beyond what is already in [deps] lmod / [runtime] source.
+__copyet_envmanage_detect_extra_lmod() {
+    local loaded_parts=()
+    local m="" line=""
+    __COPYET_EM_EXTRA_LMOD=()
+
+    [ -n "${LOADEDMODULES:-}" ] || return 0
+    IFS=':' read -r -a loaded_parts <<< "$LOADEDMODULES"
+    [ "${#loaded_parts[@]}" -gt 0 ] || return 0
+
+    for m in "${loaded_parts[@]}"; do
+        [ -n "$m" ] || continue
+        # Skip module's own Lmod provider
+        if [ "${__COPYET_MOD_PROVIDER:-}" = "lmod" ] && [ "${__COPYET_MOD_SOURCE:-}" = "$m" ]; then
+            continue
+        fi
+        # Skip already-listed [deps] lmod
+        if __copyet_envmanage_lmod_contains "$m"; then
+            continue
+        fi
+        # Skip Lmod modules already tracked by active copyet load
+        local in_active=0
+        if [ -n "${COPYET_ACTIVE_LMOD_LOADED:-}" ]; then
+            while IFS= read -r line; do
+                [ "$line" = "$m" ] && in_active=1
+            done <<< "$COPYET_ACTIVE_LMOD_LOADED"
+        fi
+        [ "$in_active" -eq 1 ] && continue
+        __COPYET_EM_EXTRA_LMOD+=("$m")
+    done
+    return 0
+}
+
+__copyet_envmanage_scan_lmod_avail() {
+    local filter="${1:-.}"
+    local line="" trimmed=""
+    local -A seen=()
+    __COPYET_EM_AVAIL_LMOD=()
+
+    if ! declare -F module >/dev/null 2>&1 && ! command -v module >/dev/null 2>&1; then
+        return 1
+    fi
+
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+        [ -n "$trimmed" ] || continue
+        case "$trimmed" in
+            *:|*/|*"No module"*|*"Use \"module"*) continue ;;
+        esac
+        if printf '%s\n' "$trimmed" | grep -Eqi "$filter" 2>/dev/null; then
+            if [ -z "${seen[$trimmed]+x}" ]; then
+                seen["$trimmed"]=1
+                __COPYET_EM_AVAIL_LMOD+=("$trimmed")
+            fi
+        fi
+    done < <(module -t avail 2>&1 || true)
+    return 0
+}
+
+__copyet_envmanage_edit_lmod_menu() {
+    local sub="" item="" idx=0 m=""
+    while true; do
+        __copyet_envmanage_detect_extra_lmod
+
+        printf '\n'
+        __copyet_ui_header "Lmod Dependencies"
+        if [ "${#__COPYET_MOD_DEPS_LMOD[@]}" -gt 0 ]; then
+            for idx in "${!__COPYET_MOD_DEPS_LMOD[@]}"; do
+                __copyet_ui_info "  [$((idx + 1))] ${__COPYET_MOD_DEPS_LMOD[$idx]}"
+            done
+        else
+            __copyet_ui_info "  <none>"
+        fi
+
+        if [ "${#__COPYET_EM_EXTRA_LMOD[@]}" -gt 0 ]; then
+            local extra_str=""
+            for m in "${__COPYET_EM_EXTRA_LMOD[@]}"; do
+                [ -n "$extra_str" ] && extra_str="${extra_str}, ${m}" || extra_str="$m"
+            done
+            __copyet_ui_info "Detected newly loaded in this shell: ${__COPYET_C_GREEN:-}${extra_str}${__COPYET_C_RESET:-}"
+        fi
+
+        printf '\n'
+        __copyet_ui_info "(1) Import newly loaded Lmod modules from this shell"
+        __copyet_ui_info "(2) Search & pick from available Lmod modules (module avail)"
+        __copyet_ui_info "(3) Type module name(s) manually (space-separated)"
+        __copyet_ui_info "(4) Remove an existing Lmod dependency"
+        __copyet_ui_info "(0) Back"
+        printf '\n'
+        __copyet_ui_prompt "Select [0-4] (default 0): "
+        IFS= read -r sub || return 0
+        sub="$(__copyet_mod_trim "$sub")"
+        [ -n "$sub" ] || sub="0"
+
+        case "$sub" in
+            0) return 0 ;;
+            1)
+                if [ "${#__COPYET_EM_EXTRA_LMOD[@]}" -eq 0 ]; then
+                    __copyet_ui_warn "No extra Lmod modules detected in current shell (run 'module load <mod>' first, or use option 2/3)."
+                else
+                    for m in "${__COPYET_EM_EXTRA_LMOD[@]}"; do
+                        if ! __copyet_envmanage_lmod_contains "$m"; then
+                            __COPYET_MOD_DEPS_LMOD+=("$m")
+                            __copyet_ui_ok "Added Lmod dependency: ${m}"
+                        fi
+                    done
+                fi
+                ;;
+            2)
+                local flt="" picks="" p=""
+                printf '\n'
+                __copyet_ui_prompt "Filter pattern (e.g. cuda, mpi, or Enter for all): "
+                IFS= read -r flt || continue
+                flt="$(__copyet_mod_trim "$flt")"
+                [ -n "$flt" ] || flt="."
+                if ! __copyet_envmanage_scan_lmod_avail "$flt"; then
+                    __copyet_ui_warn "Lmod 'module' command not available in this shell."
+                    continue
+                fi
+                if [ "${#__COPYET_EM_AVAIL_LMOD[@]}" -eq 0 ]; then
+                    __copyet_ui_warn "No Lmod modules matched '${flt}'."
+                    continue
+                fi
+                local show_max=30
+                local total="${#__COPYET_EM_AVAIL_LMOD[@]}"
+                local limit="$total"
+                [ "$limit" -gt "$show_max" ] && limit="$show_max"
+                printf '\n'
+                for ((idx = 0; idx < limit; idx++)); do
+                    __copyet_ui_info "($((idx + 1))) ${__COPYET_EM_AVAIL_LMOD[$idx]}"
+                done
+                if [ "$total" -gt "$show_max" ]; then
+                    __copyet_ui_info "... showing ${show_max} of ${total} matches (enter a narrower filter to see more)"
+                fi
+                printf '\n'
+                __copyet_ui_prompt "Select number(s) (space-separated, Enter to cancel): "
+                IFS= read -r picks || continue
+                local pick_arr=()
+                read -r -a pick_arr <<< "$picks"
+                if [ "${#pick_arr[@]}" -gt 0 ]; then
+                    for p in "${pick_arr[@]}"; do
+                        if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 1 ] && [ "$p" -le "$limit" ]; then
+                            m="${__COPYET_EM_AVAIL_LMOD[$((p - 1))]}"
+                            if ! __copyet_envmanage_lmod_contains "$m"; then
+                                __COPYET_MOD_DEPS_LMOD+=("$m")
+                                __copyet_ui_ok "Added Lmod dependency: ${m}"
+                            fi
+                        else
+                            __copyet_ui_warn "Ignored invalid selection: '${p}'"
+                        fi
+                    done
+                fi
+                ;;
+            3)
+                local manual_in=""
+                printf '\n'
+                __copyet_ui_prompt "Lmod module(s) (space-separated, e.g. CUDA/12.4.0 OpenMPI/5.0): "
+                IFS= read -r manual_in || continue
+                local man_arr=()
+                read -r -a man_arr <<< "$manual_in"
+                if [ "${#man_arr[@]}" -gt 0 ]; then
+                    for m in "${man_arr[@]}"; do
+                        [ -n "$m" ] || continue
+                        if ! __copyet_envmanage_lmod_contains "$m"; then
+                            __COPYET_MOD_DEPS_LMOD+=("$m")
+                            __copyet_ui_ok "Added Lmod dependency: ${m}"
+                        fi
+                    done
+                fi
+                ;;
+            4)
+                if [ "${#__COPYET_MOD_DEPS_LMOD[@]}" -eq 0 ]; then
+                    __copyet_ui_warn "No Lmod dependencies to remove."
+                    continue
+                fi
+                local rm_num="" kept_m=()
+                printf '\n'
+                __copyet_ui_prompt "Number to remove [1-${#__COPYET_MOD_DEPS_LMOD[@]}]: "
+                IFS= read -r rm_num || continue
+                rm_num="$(__copyet_mod_trim "$rm_num")"
+                if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "${#__COPYET_MOD_DEPS_LMOD[@]}" ]; then
+                    __copyet_ui_warn "Invalid number."
+                    continue
+                fi
+                local drop_idx=$((rm_num - 1))
+                for idx in "${!__COPYET_MOD_DEPS_LMOD[@]}"; do
+                    [ "$idx" -eq "$drop_idx" ] && continue
+                    kept_m+=("${__COPYET_MOD_DEPS_LMOD[$idx]}")
+                done
+                __COPYET_MOD_DEPS_LMOD=(${kept_m[@]+"${kept_m[@]}"})
+                __copyet_ui_ok "Removed Lmod dependency."
+                ;;
+            *)
+                __copyet_ui_warn "Invalid choice: '${sub}'"
+                ;;
+        esac
+    done
+}
+
+__copyet_envmanage_edit_path_menu() {
+    local sub="" idx=0 p_in=""
+    while true; do
+        printf '\n'
+        __copyet_ui_header "PATH Entries"
+        local total_p=0
+        if [ "${#__COPYET_MOD_DEPS_PATH_PREPEND[@]}" -gt 0 ]; then
+            for idx in "${!__COPYET_MOD_DEPS_PATH_PREPEND[@]}"; do
+                total_p=$((total_p + 1))
+                __copyet_ui_info "  [${total_p}] (prepend) ${__COPYET_MOD_DEPS_PATH_PREPEND[$idx]}"
+            done
+        fi
+        if [ "${#__COPYET_MOD_DEPS_PATH_APPEND[@]}" -gt 0 ]; then
+            for idx in "${!__COPYET_MOD_DEPS_PATH_APPEND[@]}"; do
+                total_p=$((total_p + 1))
+                __copyet_ui_info "  [${total_p}] (append)  ${__COPYET_MOD_DEPS_PATH_APPEND[$idx]}"
+            done
+        fi
+        [ "$total_p" -eq 0 ] && __copyet_ui_info "  <none>"
+
+        printf '\n'
+        __copyet_ui_info "(1) Add path_prepend (higher priority; <TAB> completes paths)"
+        __copyet_ui_info "(2) Add path_append  (fallback; <TAB> completes paths)"
+        __copyet_ui_info "(3) Remove a PATH entry"
+        __copyet_ui_info "(0) Back"
+        printf '\n'
+        __copyet_ui_prompt "Select [0-3] (default 0): "
+        IFS= read -r sub || return 0
+        sub="$(__copyet_mod_trim "$sub")"
+        [ -n "$sub" ] || sub="0"
+
+        case "$sub" in
+            0) return 0 ;;
+            1|2)
+                local kind="prepend"
+                [ "$sub" -eq 2 ] && kind="append"
+                while true; do
+                    printf '\n'
+                    __copyet_ui_read p_in "Directory to ${kind} (e.g. \$HOME/bin; blank Enter to finish): " 1 || break
+                    p_in="$(__copyet_mod_trim "$p_in")"
+                    [ -n "$p_in" ] || break
+                    if [ "$kind" = "prepend" ]; then
+                        __COPYET_MOD_DEPS_PATH_PREPEND+=("$p_in")
+                    else
+                        __COPYET_MOD_DEPS_PATH_APPEND+=("$p_in")
+                    fi
+                    __copyet_ui_ok "Added path_${kind}: ${p_in}"
+                done
+                ;;
+            3)
+                if [ "$total_p" -eq 0 ]; then
+                    __copyet_ui_warn "No PATH entries to remove."
+                    continue
+                fi
+                local rm_num="" pre_cnt="${#__COPYET_MOD_DEPS_PATH_PREPEND[@]}"
+                printf '\n'
+                __copyet_ui_prompt "Number to remove [1-${total_p}]: "
+                IFS= read -r rm_num || continue
+                rm_num="$(__copyet_mod_trim "$rm_num")"
+                if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "$total_p" ]; then
+                    __copyet_ui_warn "Invalid number."
+                    continue
+                fi
+                local kept_p=()
+                if [ "$rm_num" -le "$pre_cnt" ]; then
+                    local drop_i=$((rm_num - 1))
+                    for idx in "${!__COPYET_MOD_DEPS_PATH_PREPEND[@]}"; do
+                        [ "$idx" -eq "$drop_i" ] && continue
+                        kept_p+=("${__COPYET_MOD_DEPS_PATH_PREPEND[$idx]}")
+                    done
+                    __COPYET_MOD_DEPS_PATH_PREPEND=(${kept_p[@]+"${kept_p[@]}"})
+                else
+                    local drop_i=$((rm_num - pre_cnt - 1))
+                    for idx in "${!__COPYET_MOD_DEPS_PATH_APPEND[@]}"; do
+                        [ "$idx" -eq "$drop_i" ] && continue
+                        kept_p+=("${__COPYET_MOD_DEPS_PATH_APPEND[$idx]}")
+                    done
+                    __COPYET_MOD_DEPS_PATH_APPEND=(${kept_p[@]+"${kept_p[@]}"})
+                fi
+                __copyet_ui_ok "Removed PATH entry."
+                ;;
+            *)
+                __copyet_ui_warn "Invalid choice: '${sub}'"
+                ;;
+        esac
+    done
+}
+
+__copyet_envmanage_edit_env_menu() {
+    local sub="" idx=0 kv="" k="" v=""
+    while true; do
+        printf '\n'
+        __copyet_ui_header "Environment Variables ([env])"
+        if [ "${#__COPYET_MOD_ENV_KEYS[@]}" -gt 0 ]; then
+            for idx in "${!__COPYET_MOD_ENV_KEYS[@]}"; do
+                __copyet_ui_info "  [$((idx + 1))] ${__COPYET_MOD_ENV_KEYS[$idx]} = ${__COPYET_MOD_ENV_RAW_VALS[$idx]:-${__COPYET_MOD_ENV_VALS[$idx]:-}}"
+            done
+        else
+            __copyet_ui_info "  <none>"
+        fi
+
+        printf '\n'
+        __copyet_ui_info "(1) Add / update env variable(s) (KEY=VALUE)"
+        __copyet_ui_info "(2) Remove an env variable"
+        __copyet_ui_info "(0) Back"
+        printf '\n'
+        __copyet_ui_prompt "Select [0-2] (default 0): "
+        IFS= read -r sub || return 0
+        sub="$(__copyet_mod_trim "$sub")"
+        [ -n "$sub" ] || sub="0"
+
+        case "$sub" in
+            0) return 0 ;;
+            1)
+                while true; do
+                    printf '\n'
+                    __copyet_ui_read kv "KEY=VALUE (e.g. HF_HOME=\$HOME/.cache/hf; blank Enter to finish): " 1 || break
+                    kv="$(__copyet_mod_trim "$kv")"
+                    [ -n "$kv" ] || break
+                    case "$kv" in
+                        *=*)
+                            k="$(__copyet_mod_trim "${kv%%=*}")"
+                            v="${kv#*=}"
+                            if [[ ! "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+                                __copyet_ui_err "Invalid env var key: '${k}' (must match [A-Za-z_][A-Za-z0-9_]*)."
+                                continue
+                            fi
+                            local replaced=0
+                            if [ "${#__COPYET_MOD_ENV_KEYS[@]}" -gt 0 ]; then
+                                for idx in "${!__COPYET_MOD_ENV_KEYS[@]}"; do
+                                    if [ "${__COPYET_MOD_ENV_KEYS[$idx]}" = "$k" ]; then
+                                        __COPYET_MOD_ENV_RAW_VALS[idx]="$v"
+                                        __COPYET_MOD_ENV_VALS[idx]="$v"
+                                        replaced=1
+                                        break
+                                    fi
+                                done
+                            fi
+                            if [ "$replaced" -eq 0 ]; then
+                                __COPYET_MOD_ENV_KEYS+=("$k")
+                                __COPYET_MOD_ENV_RAW_VALS+=("$v")
+                                __COPYET_MOD_ENV_VALS+=("$v")
+                            fi
+                            __copyet_ui_ok "Set ${k}=${v}"
+                            ;;
+                        *)
+                            __copyet_ui_err "Expected KEY=VALUE format (got '${kv}')."
+                            ;;
+                    esac
+                done
+                ;;
+            2)
+                if [ "${#__COPYET_MOD_ENV_KEYS[@]}" -eq 0 ]; then
+                    __copyet_ui_warn "No env variables to remove."
+                    continue
+                fi
+                local rm_num=""
+                printf '\n'
+                __copyet_ui_prompt "Number to remove [1-${#__COPYET_MOD_ENV_KEYS[@]}]: "
+                IFS= read -r rm_num || continue
+                rm_num="$(__copyet_mod_trim "$rm_num")"
+                if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "${#__COPYET_MOD_ENV_KEYS[@]}" ]; then
+                    __copyet_ui_warn "Invalid number."
+                    continue
+                fi
+                local drop_i=$((rm_num - 1))
+                local nk=() nr=() nv=()
+                for idx in "${!__COPYET_MOD_ENV_KEYS[@]}"; do
+                    [ "$idx" -eq "$drop_i" ] && continue
+                    nk+=("${__COPYET_MOD_ENV_KEYS[$idx]}")
+                    nr+=("${__COPYET_MOD_ENV_RAW_VALS[$idx]:-}")
+                    nv+=("${__COPYET_MOD_ENV_VALS[$idx]:-}")
+                done
+                __COPYET_MOD_ENV_KEYS=(${nk[@]+"${nk[@]}"})
+                __COPYET_MOD_ENV_RAW_VALS=(${nr[@]+"${nr[@]}"})
+                __COPYET_MOD_ENV_VALS=(${nv[@]+"${nv[@]}"})
+                __copyet_ui_ok "Removed env variable."
+                ;;
+            *)
+                __copyet_ui_warn "Invalid choice: '${sub}'"
+                ;;
+        esac
+    done
+}
+
+__copyet_envmanage_edit_flags_menu() {
+    local sub="" idx=0 fl=""
+    while true; do
+        printf '\n'
+        __copyet_ui_header "Container Flags ([flags])"
+        if [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -gt 0 ]; then
+            for idx in "${!__COPYET_MOD_FLAGS_LINES[@]}"; do
+                __copyet_ui_info "  [$((idx + 1))] ${__COPYET_MOD_FLAGS_LINES[$idx]}"
+            done
+        else
+            __copyet_ui_info "  <none>"
+        fi
+
+        printf '\n'
+        __copyet_ui_info "(1) Add flag line(s) (e.g. --bind /data:/data)"
+        __copyet_ui_info "(2) Remove a flag line"
+        __copyet_ui_info "(0) Back"
+        printf '\n'
+        __copyet_ui_prompt "Select [0-2] (default 0): "
+        IFS= read -r sub || return 0
+        sub="$(__copyet_mod_trim "$sub")"
+        [ -n "$sub" ] || sub="0"
+
+        case "$sub" in
+            0) return 0 ;;
+            1)
+                while true; do
+                    printf '\n'
+                    __copyet_ui_read fl "Flag line (blank Enter to finish): " 1 || break
+                    fl="$(__copyet_mod_trim "$fl")"
+                    [ -n "$fl" ] || break
+                    if ! __copyet_tokenize_flags "$fl"; then
+                        __copyet_ui_err "Unterminated quote in flag line: '${fl}'"
+                        continue
+                    fi
+                    __COPYET_MOD_FLAGS_LINES+=("$fl")
+                    __copyet_ui_ok "Added flag: ${fl}"
+                done
+                ;;
+            2)
+                if [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -eq 0 ]; then
+                    __copyet_ui_warn "No flag lines to remove."
+                    continue
+                fi
+                local rm_num="" kept_f=()
+                printf '\n'
+                __copyet_ui_prompt "Number to remove [1-${#__COPYET_MOD_FLAGS_LINES[@]}]: "
+                IFS= read -r rm_num || continue
+                rm_num="$(__copyet_mod_trim "$rm_num")"
+                if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "${#__COPYET_MOD_FLAGS_LINES[@]}" ]; then
+                    __copyet_ui_warn "Invalid number."
+                    continue
+                fi
+                local drop_i=$((rm_num - 1))
+                for idx in "${!__COPYET_MOD_FLAGS_LINES[@]}"; do
+                    [ "$idx" -eq "$drop_i" ] && continue
+                    kept_f+=("${__COPYET_MOD_FLAGS_LINES[$idx]}")
+                done
+                __COPYET_MOD_FLAGS_LINES=(${kept_f[@]+"${kept_f[@]}"})
+                __copyet_ui_ok "Removed flag line."
+                ;;
+            *)
+                __copyet_ui_warn "Invalid choice: '${sub}'"
+                ;;
+        esac
+    done
+}
+
+# Interactive menu-driven editor for an already-loaded module struct.
+# Returns 0 to save, 10 to discard without saving.
+__copyet_envmanage_edit_interactive_menu() {
+    local scope_root="$1"
+    local mod_id="$2"
+    local choice="" reply=""
+
+    while true; do
+        local lmod_sum="<none>"
+        if [ "${#__COPYET_MOD_DEPS_LMOD[@]}" -gt 0 ]; then
+            local lm=""
+            lmod_sum=""
+            for lm in "${__COPYET_MOD_DEPS_LMOD[@]}"; do
+                [ -n "$lmod_sum" ] && lmod_sum="${lmod_sum}, ${lm}" || lmod_sum="$lm"
+            done
+        fi
+        local path_sum="${#__COPYET_MOD_DEPS_PATH_PREPEND[@]} prepend, ${#__COPYET_MOD_DEPS_PATH_APPEND[@]} append"
+        local env_sum="${#__COPYET_MOD_ENV_KEYS[@]} set"
+        local tags_sum="${__COPYET_MOD_TAGS:-<none>}"
+
+        local box_lines=(
+            "Type      : ${__COPYET_MOD_TYPE:-unknown} (${__COPYET_MOD_PROVIDER:-none}: ${__COPYET_MOD_SOURCE:-none})"
+            "Lmod deps : ${lmod_sum}"
+            "PATH      : ${path_sum}"
+            "Env vars  : ${env_sum}"
+            "Tags      : ${tags_sum}"
+        )
+        if [ "${__COPYET_MOD_TYPE:-}" = "apptainer" ] || [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -gt 0 ]; then
+            box_lines+=("Flags     : ${#__COPYET_MOD_FLAGS_LINES[@]} line(s)")
+        fi
+
+        printf '\n'
+        __copyet_ui_box "pyet envmanage edit: ${mod_id}" "${box_lines[@]}"
+
+        printf '\n'
+        __copyet_ui_info "Select what to edit:"
+        __copyet_ui_info "(1) Save & exit"
+        __copyet_ui_info "(2) Lmod modules       (import loaded / search avail / manual / remove)"
+        __copyet_ui_info "(3) PATH entries       (prepend / append with <TAB> completion / remove)"
+        __copyet_ui_info "(4) Env variables      (add KEY=VALUE / remove)"
+        if [ "${__COPYET_MOD_TYPE:-}" = "apptainer" ] || [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -gt 0 ]; then
+            __copyet_ui_info "(5) Container flags    (add / remove)"
+        fi
+        __copyet_ui_info "(6) Tags & description"
+        __copyet_ui_info "(7) Open raw file in \$EDITOR (validated on save)"
+        __copyet_ui_info "(0) Discard changes & exit"
+
+        printf '\n'
+        __copyet_ui_prompt "Select [0-7] (default 1): "
+        IFS= read -r choice || return 0
+        choice="$(__copyet_mod_trim "$choice")"
+        [ -n "$choice" ] || choice="1"
+
+        case "$choice" in
+            1) return 0 ;;
+            0) return 10 ;;
+            2) __copyet_envmanage_edit_lmod_menu ;;
+            3) __copyet_envmanage_edit_path_menu ;;
+            4) __copyet_envmanage_edit_env_menu ;;
+            5) __copyet_envmanage_edit_flags_menu ;;
+            6)
+                printf '\n'
+                __copyet_ui_prompt "Tags [${__COPYET_MOD_TAGS:-<none>}] (Enter to keep, '-' to clear): "
+                IFS= read -r reply || reply=""
+                reply="$(__copyet_mod_trim "$reply")"
+                if [ "$reply" = "-" ]; then
+                    __copyet_mod_parse_tags ""
+                elif [ -n "$reply" ]; then
+                    __copyet_mod_parse_tags "$reply"
+                fi
+
+                printf '\n'
+                __copyet_ui_prompt "Description [${__COPYET_MOD_INFO:-<none>}] (Enter to keep, '-' to clear): "
+                IFS= read -r reply || reply=""
+                reply="$(__copyet_mod_trim "$reply")"
+                if [ "$reply" = "-" ]; then
+                    __COPYET_MOD_INFO=""
+                elif [ -n "$reply" ]; then
+                    __COPYET_MOD_INFO="$reply"
+                fi
+                ;;
+            7)
+                local ed="${VISUAL:-${EDITOR:-vi}}"
+                local tmp_ed
+                tmp_ed="$(mktemp "${scope_root}/.copyet.edit.XXXXXX")" || continue
+                if ! __copyet_mod_write "$tmp_ed"; then
+                    rm -f -- "$tmp_ed"
+                    __copyet_ui_err "Failed to stage file for editor."
+                    continue
+                fi
+                if ! "$ed" "$tmp_ed"; then
+                    rm -f -- "$tmp_ed"
+                    __copyet_ui_err "Editor '${ed}' exited with an error; changes ignored."
+                    continue
+                fi
+                if ! __copyet_mod_read "$tmp_ed" || ! __copyet_mod_validate; then
+                    rm -f -- "$tmp_ed"
+                    __copyet_ui_err "Validation failed (${__COPYET_MOD_ERROR}); changes ignored."
+                    continue
+                fi
+                rm -f -- "$tmp_ed"
+                __copyet_ui_ok "Loaded validated edits from ${ed} (choose 1 to Save & exit)."
+                ;;
+            *)
+                __copyet_ui_warn "Invalid selection: '${choice}'"
+                ;;
+        esac
+    done
 }
 
 # --- Action: set-default ---
@@ -563,6 +1247,16 @@ __copyet_envmanage_edit() {
                 __COPYET_MOD_FLAGS_LINES+=("$item")
             done
         fi
+        if [ "${#__COPYET_EM_ADD_PATH_PRE[@]}" -gt 0 ]; then
+            for item in "${__COPYET_EM_ADD_PATH_PRE[@]}"; do
+                __COPYET_MOD_DEPS_PATH_PREPEND+=("$item")
+            done
+        fi
+        if [ "${#__COPYET_EM_ADD_PATH_APP[@]}" -gt 0 ]; then
+            for item in "${__COPYET_EM_ADD_PATH_APP[@]}"; do
+                __COPYET_MOD_DEPS_PATH_APPEND+=("$item")
+            done
+        fi
         if [ "${#__COPYET_EM_RM_FLAG[@]}" -gt 0 ]; then
             local kept_f=()
             if [ "${#__COPYET_MOD_FLAGS_LINES[@]}" -gt 0 ]; then
@@ -577,40 +1271,15 @@ __copyet_envmanage_edit() {
             __COPYET_MOD_FLAGS_LINES=(${kept_f[@]+"${kept_f[@]}"})
         fi
     else
-        # Mode 3: Interactive field editor
-        local reply=""
-        __copyet_ui_header "Editing module: ${mod_id}"
-        printf '| Tags [%s] (Enter to keep): ' "${__COPYET_MOD_TAGS:-}"
-        IFS= read -r reply || reply=""
-        [ -n "$reply" ] && __copyet_mod_parse_tags "$reply"
-
-        printf '| Info [%s] (Enter to keep): ' "${__COPYET_MOD_INFO:-}"
-        IFS= read -r reply || reply=""
-        [ -n "$reply" ] && __COPYET_MOD_INFO="$reply"
-
-        printf '| Provider [%s] (Enter to keep): ' "${__COPYET_MOD_PROVIDER:-}"
-        IFS= read -r reply || reply=""
-        [ -n "$reply" ] && __COPYET_MOD_PROVIDER="$reply"
-
-        printf '| Source [%s] (Enter to keep): ' "${__COPYET_MOD_SOURCE:-}"
-        IFS= read -r reply || reply=""
-        [ -n "$reply" ] && __COPYET_MOD_SOURCE="$reply"
-
-        printf '| Add Lmod dep (Enter to skip): '
-        IFS= read -r reply || reply=""
-        [ -n "$reply" ] && __COPYET_MOD_DEPS_LMOD+=("$reply")
-
-        printf '| Add env var KEY=VAL (Enter to skip): '
-        IFS= read -r reply || reply=""
-        if [[ "$reply" == *=* ]]; then
-            __COPYET_MOD_ENV_KEYS+=("${reply%%=*}")
-            __COPYET_MOD_ENV_RAW_VALS+=("${reply#*=}")
-            __COPYET_MOD_ENV_VALS+=("${reply#*=}")
+        # Mode 3: Interactive menu-driven field editor
+        local edit_rc=0
+        __copyet_envmanage_edit_interactive_menu "$scope_root" "$mod_id" || edit_rc=$?
+        if [ "$edit_rc" -eq 10 ]; then
+            __copyet_ui_info "Discarded changes; module unchanged."
+            return 0
+        elif [ "$edit_rc" -ne 0 ]; then
+            return "$edit_rc"
         fi
-
-        printf '| Add container flag line (Enter to skip): '
-        IFS= read -r reply || reply=""
-        [ -n "$reply" ] && __COPYET_MOD_FLAGS_LINES+=("$reply")
     fi
 
     if ! __copyet_mod_write "$mod_file"; then
@@ -619,6 +1288,10 @@ __copyet_envmanage_edit() {
     fi
 
     __copyet_ui_ok "Updated module: ${mod_file}"
+    if [ -n "${COPYET_ACTIVE_MODULE:-}" ] && [ "$COPYET_ACTIVE_MODULE" = "$mod_id" ]; then
+        printf '| %s%sNote: '\''%s'\'' is currently active; run '\''pyet load %s'\'' to reload with updated settings.%s\n' \
+            "${__COPYET_C_BOLD:-}" "${__COPYET_C_YELLOW:-}" "$mod_id" "$mod_id" "${__COPYET_C_RESET:-}"
+    fi
     return 0
 }
 
@@ -747,6 +1420,8 @@ __copyet_cmd_envmanage() {
 
     __COPYET_EM_ADD_LMOD=()
     __COPYET_EM_RM_LMOD=()
+    __COPYET_EM_ADD_PATH_PRE=()
+    __COPYET_EM_ADD_PATH_APP=()
     __COPYET_EM_ADD_ENV=()
     __COPYET_EM_RM_ENV=()
     __COPYET_EM_ADD_FLAG=()
@@ -757,43 +1432,59 @@ __copyet_cmd_envmanage() {
     # Interactive top-level menu when invoked with no arguments
     if [ "$#" -eq 0 ]; then
         local menu_sel="" m1="" m2=""
-        __copyet_ui_header "copyet envmanage (user modules)"
-        __copyet_ui_info "(1) rename       (2) set-default   (3) edit   (4) delete"
-        printf 'Select action [1-4]: '
+        __copyet_envmanage_resolve_scope 0 "" || return 1
+
+        printf '\n'
+        __copyet_ui_box "pyet envmanage" \
+            "Edit dependencies/PATH/env/flags, set defaults," \
+            "rename, or delete your copyet modules."
+
+        printf '\n'
+        __copyet_ui_info "Select action:"
+        __copyet_ui_info "(1) edit         Edit Lmod deps, PATH, env vars, flags, tags, or \$EDITOR"
+        __copyet_ui_info "(2) set-default  Switch default version for a module family"
+        __copyet_ui_info "(3) rename       Rename/promote a module (and optionally its target)"
+        __copyet_ui_info "(4) delete       Delete a module (and optionally its target)"
+        printf '\n'
+        __copyet_ui_prompt "Select action [1-4]: "
         IFS= read -r menu_sel || return 0
+        menu_sel="$(__copyet_mod_trim "$menu_sel")"
         case "$menu_sel" in
-            1|rename)
-                printf 'Current module name: '
-                IFS= read -r m1 || return 0
-                printf 'New module name: '
-                IFS= read -r m2 || return 0
-                __copyet_envmanage_resolve_scope 0 "" || return 1
-                __copyet_envmanage_rename "$__COPYET_EM_ROOT" "$m1" "$m2" 0 0
-                return $?
-                ;;
-            2|set-default)
-                printf 'Versioned module (<name>/<ver>): '
-                IFS= read -r m1 || return 0
-                __copyet_envmanage_resolve_scope 0 "" || return 1
-                __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "$m1"
-                return $?
-                ;;
-            3|edit)
-                printf 'Module name to edit: '
-                IFS= read -r m1 || return 0
-                __copyet_envmanage_resolve_scope 0 "" || return 1
+            1|edit)
+                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                m1="$__COPYET_EM_PICKED_MOD"
                 __copyet_envmanage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
                 return $?
                 ;;
+            2|set-default)
+                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || return 1
+                m1="$__COPYET_EM_PICKED_MOD"
+                __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "$m1"
+                return $?
+                ;;
+            3|rename)
+                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                m1="$__COPYET_EM_PICKED_MOD"
+                printf '\n'
+                __copyet_ui_prompt "New module name (e.g., app/2.0): "
+                IFS= read -r m2 || return 0
+                m2="$(__copyet_mod_trim "$m2")"
+                local rt=0
+                printf '\n'
+                if __copyet_ui_confirm "Also rename/move underlying env or image?" "n"; then
+                    rt=1
+                fi
+                __copyet_envmanage_rename "$__COPYET_EM_ROOT" "$m1" "$m2" "$rt" 0
+                return $?
+                ;;
             4|delete)
-                printf 'Module name to delete: '
-                IFS= read -r m1 || return 0
-                __copyet_envmanage_resolve_scope 0 "" || return 1
+                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                m1="$__COPYET_EM_PICKED_MOD"
                 __copyet_envmanage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
                 return $?
                 ;;
             *)
-                __copyet_ui_err "Invalid action selection."
+                __copyet_ui_err "Invalid action selection: '${menu_sel}'"
                 return 1
                 ;;
         esac
@@ -880,6 +1571,16 @@ __copyet_cmd_envmanage() {
                 __COPYET_EM_RM_LMOD+=("$2"); has_cli_edits=1
                 shift 2
                 ;;
+            --add-path-prepend)
+                [ "$#" -ge 2 ] || { __copyet_ui_err "--add-path-prepend requires a directory"; return 2; }
+                __COPYET_EM_ADD_PATH_PRE+=("$2"); has_cli_edits=1
+                shift 2
+                ;;
+            --add-path-append)
+                [ "$#" -ge 2 ] || { __copyet_ui_err "--add-path-append requires a directory"; return 2; }
+                __COPYET_EM_ADD_PATH_APP+=("$2"); has_cli_edits=1
+                shift 2
+                ;;
             --add-env)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--add-env requires KEY=VAL"; return 2; }
                 case "$2" in
@@ -916,19 +1617,36 @@ __copyet_cmd_envmanage() {
 
     __copyet_envmanage_resolve_scope "$is_global" "$global_cat" || return $?
 
+    # If an interactive TTY runs `pyet envmanage <action>` without naming a module,
+    # offer the numbered module picker instead of failing with a usage error.
+    local target_mod="${pos_args[0]:-}"
+    if [ -z "$target_mod" ] && [ -t 0 ]; then
+        local need_ver=0
+        [ "$action" = "set-default" ] && need_ver=1
+        __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" "$need_ver" || return 1
+        target_mod="$__COPYET_EM_PICKED_MOD"
+    fi
+
     case "$action" in
         set-default)
-            __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "${pos_args[0]:-}"
+            __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "$target_mod"
             ;;
         rename)
-            __copyet_envmanage_rename "$__COPYET_EM_ROOT" "${pos_args[0]:-}" "${pos_args[1]:-}" "$rename_target" "$auto_yes"
+            local new_mod="${pos_args[1]:-}"
+            if [ -z "$new_mod" ] && [ -n "$target_mod" ] && [ -t 0 ]; then
+                printf '\n'
+                __copyet_ui_prompt "New module name (e.g., app/2.0): "
+                IFS= read -r new_mod || return 1
+                new_mod="$(__copyet_mod_trim "$new_mod")"
+            fi
+            __copyet_envmanage_rename "$__COPYET_EM_ROOT" "$target_mod" "$new_mod" "$rename_target" "$auto_yes"
             ;;
         edit)
-            __copyet_envmanage_edit "$__COPYET_EM_ROOT" "${pos_args[0]:-}" "$use_editor" "$has_cli_edits" \
+            __copyet_envmanage_edit "$__COPYET_EM_ROOT" "$target_mod" "$use_editor" "$has_cli_edits" \
                 "$set_tags" "$new_tags" "$set_info" "$new_info" "$new_prov" "$new_src"
             ;;
         delete)
-            __copyet_envmanage_delete "$__COPYET_EM_ROOT" "${pos_args[0]:-}" "$delete_target" "$module_only" "$auto_yes"
+            __copyet_envmanage_delete "$__COPYET_EM_ROOT" "$target_mod" "$delete_target" "$module_only" "$auto_yes"
             ;;
     esac
 }
