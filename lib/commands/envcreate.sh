@@ -332,7 +332,6 @@ __copyet_cmd_envcreate() {
     # --- Interactive Wizard (Option A: Domain -> Action) ---
     if [ "$interactive" -eq 1 ]; then
         local domain_sel="" domain="" action_sel=""
-        printf '\n'
         __copyet_ui_box "pyet envcreate" \
             "Create a new Python/container env or adopt an" \
             "existing one into a declarative copyet module."

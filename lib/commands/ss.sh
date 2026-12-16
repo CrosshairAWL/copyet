@@ -214,6 +214,11 @@ __copyet_cmd_ss() {
 
     __copyet_require_registry || return 1
 
+    __copyet_ui_box "pyet ss" \
+        "Auto-scan a Slurm submit script (#SBATCH) and" \
+        "replay its Lmod and copyet modules into this shell."
+    printf '\n'
+
     if [ -z "$script_path" ]; then
         __copyet_ss_detect_script || return 1
         script_path="$__COPYET_SS_TARGET"

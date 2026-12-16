@@ -157,7 +157,10 @@ __copyet_doctor_system_report() {
     local ver
     ver="$(__copyet_read_version)"
 
-    __copyet_ui_header "copyet doctor — System & Environment Diagnostics"
+    __copyet_ui_box "pyet doctor" \
+        "System & Environment Diagnostics — check install" \
+        "health, detected providers, GPUs, and modules."
+    printf '\n'
     __copyet_ui_kv "Version" "$ver"
     __copyet_ui_kv "Install mode" "${COPYET_INSTALL_MODE:-dev}"
     __copyet_ui_kv "Active root" "${COPYET_ROOT:-unknown}"

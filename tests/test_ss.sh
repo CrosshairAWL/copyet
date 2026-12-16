@@ -152,6 +152,7 @@ EOF
     else
         fail "SECURITY: ss executed payload!"
     fi
+    assert_contains "$out" "| pyet ss ---" "ss displays bordered splash card"
     assert_contains "$out" "Scanning      : train.slurm" "ss auto-detects single #SBATCH script in CWD"
     assert_contains "$out" "LMOD=CUDA/12.4.0:cuDNN/9.1" "ss replays module purge and multi-line module load"
     assert_contains "$out" "ML=OpenMPI/5.0.0" "ss replays ml directive"

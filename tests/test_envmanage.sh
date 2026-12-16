@@ -422,7 +422,8 @@ EOF
         bash --noprofile --norc -c "source '$LMOD_MOCK'; source '$REPO_ROOT/init/profile.sh'; pyet --no-color doctor")"
     local cur_ver
     cur_ver="$(tr -d '\r\n' < "$REPO_ROOT/VERSION")"
-    assert_contains "$sys_out" "copyet doctor — System & Environment Diagnostics" "doctor prints diagnostics header"
+    assert_contains "$sys_out" "| pyet doctor ---" "doctor prints bordered splash card"
+    assert_contains "$sys_out" "System & Environment Diagnostics" "doctor prints diagnostics description"
     assert_contains "$sys_out" "Version       : ${cur_ver}" "doctor reports VERSION"
     assert_contains "$sys_out" "Detected Providers" "doctor reports detected providers"
 

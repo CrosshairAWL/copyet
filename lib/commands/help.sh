@@ -5,7 +5,9 @@ __copyet_cmd_help() {
     local ver
     ver="$(__copyet_read_version)"
 
-    __copyet_ui_header "copyet (pyet) v${ver} — Container & Python Environment Toolkit"
+    __copyet_ui_box "copyet (pyet) v${ver}" \
+        "Container & Python Environment Toolkit — Lmod-style" \
+        "lifecycle manager for Conda, Venv & Apptainer."
     cat <<'EOF'
 
 Usage:

@@ -178,49 +178,68 @@ __copyet_dispatch() {
         fi
     fi
 
+    # Standardize interactive spacing: single blank line before & after outermost command
+    local depth="${__COPYET_DISPATCH_DEPTH:-0}"
+    __COPYET_DISPATCH_DEPTH=$((depth + 1))
+    local pad_tty=0
+    if [ "$depth" -eq 0 ] && [ -t 1 ]; then
+        pad_tty=1
+        printf '\n'
+    fi
+
+    local rc=0
     case "$cmd" in
         help)
-            __copyet_run_cmd_file "help" "__copyet_cmd_help" "$@"
+            __copyet_run_cmd_file "help" "__copyet_cmd_help" "$@" || rc=$?
             ;;
         version)
-            __copyet_run_cmd_file "version" "__copyet_cmd_version" "$@"
+            __copyet_run_cmd_file "version" "__copyet_cmd_version" "$@" || rc=$?
             ;;
         list)
-            __copyet_run_cmd_file "list" "__copyet_cmd_list" "$@"
+            __copyet_run_cmd_file "list" "__copyet_cmd_list" "$@" || rc=$?
             ;;
         info)
-            __copyet_run_cmd_file "info" "__copyet_cmd_info" "$@"
+            __copyet_run_cmd_file "info" "__copyet_cmd_info" "$@" || rc=$?
             ;;
         load)
-            __copyet_run_cmd_file "load" "__copyet_cmd_load" "$@"
+            __copyet_run_cmd_file "load" "__copyet_cmd_load" "$@" || rc=$?
             ;;
         unload|exit|quit)
-            __copyet_run_cmd_file "unload" "__copyet_cmd_unload" "$@"
+            __copyet_run_cmd_file "unload" "__copyet_cmd_unload" "$@" || rc=$?
             ;;
         active|act)
-            __copyet_run_cmd_file "active" "__copyet_cmd_active" "$@"
+            __copyet_run_cmd_file "active" "__copyet_cmd_active" "$@" || rc=$?
             ;;
         use)
-            __copyet_run_cmd_file "use" "__copyet_cmd_use" "use" "$@"
+            __copyet_run_cmd_file "use" "__copyet_cmd_use" "use" "$@" || rc=$?
             ;;
         unuse)
-            __copyet_run_cmd_file "use" "__copyet_cmd_use" "unuse" "$@"
+            __copyet_run_cmd_file "use" "__copyet_cmd_use" "unuse" "$@" || rc=$?
             ;;
         doctor)
-            __copyet_run_cmd_file "doctor" "__copyet_cmd_doctor" "$@"
+            __copyet_run_cmd_file "doctor" "__copyet_cmd_doctor" "$@" || rc=$?
             ;;
         ss)
-            __copyet_run_cmd_file "ss" "__copyet_cmd_ss" "$@"
+            __copyet_run_cmd_file "ss" "__copyet_cmd_ss" "$@" || rc=$?
             ;;
         envcreate)
-            __copyet_run_cmd_file "envcreate" "__copyet_cmd_envcreate" "$@"
+            __copyet_run_cmd_file "envcreate" "__copyet_cmd_envcreate" "$@" || rc=$?
             ;;
         envmanage)
-            __copyet_run_cmd_file "envmanage" "__copyet_cmd_envmanage" "$@"
+            __copyet_run_cmd_file "envmanage" "__copyet_cmd_envmanage" "$@" || rc=$?
             ;;
         *)
             # Implicit load shorthand: `pyet <module>` -> `pyet load <module>`
-            __copyet_run_cmd_file "load" "__copyet_cmd_load" "$cmd" "$@"
+            __copyet_run_cmd_file "load" "__copyet_cmd_load" "$cmd" "$@" || rc=$?
             ;;
     esac
+
+    __COPYET_DISPATCH_DEPTH="$depth"
+    if [ "$depth" -eq 0 ]; then
+        unset __COPYET_DISPATCH_DEPTH
+    fi
+    if [ "$pad_tty" -eq 1 ]; then
+        printf '\n'
+    fi
+    return "$rc"
 }

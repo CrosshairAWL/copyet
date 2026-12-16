@@ -1434,7 +1434,6 @@ __copyet_cmd_envmanage() {
         local menu_sel="" m1="" m2=""
         __copyet_envmanage_resolve_scope 0 "" || return 1
 
-        printf '\n'
         __copyet_ui_box "pyet envmanage" \
             "Edit dependencies/PATH/env/flags, set defaults," \
             "rename, or delete your copyet modules."
