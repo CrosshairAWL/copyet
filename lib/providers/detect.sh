@@ -100,6 +100,27 @@ __copyet_detect_lmod_matching() {
     fi
 }
 
+# Returns 0 if a PATH-discovered root/binary belongs to an available Lmod module
+# in __COPYET_DET_LMOD_MATCHES (prevents duplicating loaded Lmod modules as system).
+__copyet_detect_path_matches_lmod() {
+    local candidate="$1"
+    local m=""
+
+    [ -n "$candidate" ] && [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ] || return 1
+    for m in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+        case "$m" in
+            */*)
+                case "$candidate" in
+                    *"/${m}"|*"/${m}/"*)
+                        return 0
+                        ;;
+                esac
+                ;;
+        esac
+    done
+    return 1
+}
+
 # --- Available Provider Scanners ---
 
 __copyet_detect_conda_providers() {
@@ -108,10 +129,16 @@ __copyet_detect_conda_providers() {
 
     __copyet_detect_reset_list
 
-    # 1. Active PATH executables
+    # 1. Scan Lmod modules first so loaded Lmod paths aren't duplicated as system
+    __copyet_detect_lmod_matching 'conda|anaconda|miniconda|miniforge|mamba'
+
+    # 2. Active PATH executables (skip paths belonging to an Lmod module)
     for mgr in conda mamba micromamba; do
         bin_path="$(type -P "$mgr" 2>/dev/null || true)"
         [ -n "$bin_path" ] || continue
+        if __copyet_detect_path_matches_lmod "$bin_path"; then
+            continue
+        fi
         prov="$(__copyet_detect_classify_path "$bin_path")"
         if [ "$mgr" = "micromamba" ]; then
             __copyet_detect_add_entry "$prov" "$bin_path" "$mgr"
@@ -121,12 +148,14 @@ __copyet_detect_conda_providers() {
                 */bin|*/condabin) root_dir="${bin_dir%/*}" ;;
                 *) root_dir="$bin_dir" ;;
             esac
+            if __copyet_detect_path_matches_lmod "$root_dir"; then
+                continue
+            fi
             __copyet_detect_add_entry "$prov" "$root_dir" "$mgr"
         fi
     done
 
-    # 2. Lmod modules (loaded + avail)
-    __copyet_detect_lmod_matching 'conda|anaconda|miniconda|miniforge|mamba'
+    # 3. Register Lmod modules (loaded + avail)
     if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then
         for lmod_mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
             case "${lmod_mod,,}" in
@@ -138,7 +167,7 @@ __copyet_detect_conda_providers() {
         done
     fi
 
-    # 3. Common local installation roots
+    # 4. Common local installation roots
     if [ -n "${HOME:-}" ]; then
         for local_root in "${HOME}/miniforge3" "${HOME}/mambaforge" "${HOME}/miniconda3" "${HOME}/anaconda3"; do
             [ -d "$local_root" ] || continue
@@ -163,20 +192,22 @@ __copyet_detect_python_providers() {
 
     __copyet_detect_reset_list
 
-    # 1. Active PATH python3
+    # 1. Scan Lmod Python modules first so loaded Lmod Python isn't duplicated as system
+    __copyet_detect_lmod_matching '^python3?(/|$)'
+
+    # 2. Active PATH python3 (skip if belonging to an Lmod module)
     bin_path="$(type -P python3 2>/dev/null || true)"
-    if [ -n "$bin_path" ]; then
+    if [ -n "$bin_path" ] && ! __copyet_detect_path_matches_lmod "$bin_path"; then
         prov="$(__copyet_detect_classify_path "$bin_path")"
         __copyet_detect_add_entry "$prov" "$bin_path" "venv"
     fi
 
-    # 2. Standard system python3
+    # 3. Standard system python3
     if [ -x "/usr/bin/python3" ]; then
         __copyet_detect_add_entry "system" "/usr/bin/python3" "venv"
     fi
 
-    # 3. Lmod Python modules
-    __copyet_detect_lmod_matching '^python3?(/|$)'
+    # 4. Register Lmod Python modules
     if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then
         for lmod_mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
             __copyet_detect_add_entry "lmod" "$lmod_mod" "venv"
@@ -191,16 +222,21 @@ __copyet_detect_container_providers() {
 
     __copyet_detect_reset_list
 
-    # 1. Active PATH apptainer / singularity (Phase 2 slots: podman, docker)
+    # 1. Scan Lmod container modules first so loaded Lmod Apptainer isn't duplicated as system
+    __copyet_detect_lmod_matching 'apptainer|singularity'
+
+    # 2. Active PATH apptainer / singularity (Phase 2 slots: podman, docker)
     for mgr in apptainer singularity; do
         bin_path="$(type -P "$mgr" 2>/dev/null || true)"
         [ -n "$bin_path" ] || continue
+        if __copyet_detect_path_matches_lmod "$bin_path"; then
+            continue
+        fi
         prov="$(__copyet_detect_classify_path "$bin_path")"
         __copyet_detect_add_entry "$prov" "$bin_path" "$mgr"
     done
 
-    # 2. Lmod container modules
-    __copyet_detect_lmod_matching 'apptainer|singularity'
+    # 3. Register Lmod container modules
     if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then
         for lmod_mod in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
             case "${lmod_mod,,}" in

@@ -196,6 +196,26 @@ test_provider_scanning() {
     assert_contains "$out" "PY:lmod (Python/3.11.5) [venv]" "scans Lmod Python module"
     assert_contains "$out" "CONT:system (${MOCK_BIN}/apptainer) [apptainer]" "scans PATH apptainer"
     assert_contains "$out" "CONT:lmod (Apptainer/1.4.2) [apptainer]" "scans Lmod Apptainer module"
+
+    # Loaded Lmod Conda on PATH must NOT be duplicated as a system provider
+    local fake_eb_conda="$TMP_ROOT/share/software/easybuild/Anaconda3/2025.06-1/bin"
+    mkdir -p "$fake_eb_conda"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_eb_conda/conda"
+    chmod +x "$fake_eb_conda/conda"
+    local dedup_out
+    dedup_out="$(HOME="$FIX_HOME" PATH="${fake_eb_conda}:${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/lib/providers/detect.sh'
+            __copyet_detect_conda_providers
+            printf 'CONDA:%s\n' \"\${__COPYET_DET_LABELS[@]}\"
+        ")"
+    assert_contains "$dedup_out" "CONDA:lmod (Anaconda3/2025.06-1) [conda]" "keeps Lmod Anaconda3 provider when loaded on PATH"
+    if [[ "$dedup_out" != *"system ("*"Anaconda3/2025.06-1"* ]]; then
+        pass "suppresses duplicate system provider for loaded Lmod Anaconda3"
+    else
+        fail "duplicated loaded Lmod Anaconda3 as system provider: $dedup_out"
+    fi
 }
 
 # --- 2. Forgotten creator/platform adoption heuristics ---
@@ -325,22 +345,28 @@ test_envcreate_interactive_wizard() {
             printf '1\n3\n%s\ny\nexp/01\nml, cpu\nn\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
         ")"
 
+    assert_contains "$out" "| pyet envcreate ---" "wizard displays bordered splash card"
     assert_contains "$out" "Select environment domain:" "wizard starts with Option A domain selection"
     assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
     assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
+    assert_contains "$out" "| Ready to Use ---" "wizard prints Ready to Use activation box"
+    assert_contains "$out" "pyet load exp/01" "Ready to Use box displays pyet load command"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
 
     # Python domain (1) -> Create Conda (1) -> provider 1 -> default Python (latest) -> default channel (conda-forge)
+    # Also test immediate collision check: enter existing 'exp/01' first, then 'wizconda/1.0', then (1) default path
     local cout
     cout="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n\n\nwizconda/1.0\n\nml\nn\nWizard conda env\ny\n' | pyet --no-color envcreate
-        ")"
-    assert_contains "$cout" "Match Python version to the packages you plan to install" "wizard shows Python version compatibility tip"
-    assert_contains "$cout" "Target path [Enter for ~/.conda/envs/wizconda_1.0]:" "wizard previews ~/.conda/envs default path"
+            printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nn\nWizard conda env\ny\n' | pyet --no-color envcreate
+        " 2>&1)"
+    assert_contains "$cout" "Tip: Match Python to the packages you plan to install" "wizard shows Python version compatibility tip"
+    assert_contains "$cout" "Module 'exp/01' already exists" "wizard catches existing module name immediately and re-prompts"
+    assert_contains "$cout" "(1) Default: ~/.conda/envs/wizconda_1.0" "wizard offers explicit Default vs Custom storage choice"
+    assert_contains "$cout" "Use 'pyet load' (not 'conda activate')" "Ready to Use box warns to use pyet load instead of conda activate"
     if [ -d "${FIX_HOME}/.conda/envs/wizconda_1.0/conda-meta" ]; then
         pass "wizard created Conda env in ~/.conda/envs"
     else
@@ -354,7 +380,7 @@ test_envcreate_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n\n\nn\n\nn\n1\n' | pyet --no-color envcreate
+            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\nn\n\nn\n1\n' | pyet --no-color envcreate
         " 2>&1)"
     assert_contains "$tout" "Retry with conda-forge" "wizard detects CondaToSNonInteractiveError and offers recovery"
     if [ -d "${FIX_HOME}/.conda/envs/wiztos_1.0/conda-meta" ]; then

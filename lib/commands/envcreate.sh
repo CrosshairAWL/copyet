@@ -62,11 +62,14 @@ __copyet_envcreate_pick_provider_interactive() {
     if [ "${#__COPYET_DET_PROVIDERS[@]}" -eq 0 ]; then
         printf '\n'
         __copyet_ui_warn "No ${mod_type} providers auto-detected. Enter manually:"
-        printf '| Provider (lmod|system|local|none): '
+        printf '\n'
+        __copyet_ui_prompt "Provider (lmod|system|local|none): "
         IFS= read -r __COPYET_EC_PROV || return 1
-        printf '| Source (module name / path / none): '
+        printf '\n'
+        __copyet_ui_prompt "Source (module name / path / none): "
         IFS= read -r __COPYET_EC_SRC || return 1
-        printf '| Manager: '
+        printf '\n'
+        __copyet_ui_prompt "Manager: "
         IFS= read -r __COPYET_EC_MGR || return 1
         return 0
     fi
@@ -76,7 +79,8 @@ __copyet_envcreate_pick_provider_interactive() {
     for idx in "${!__COPYET_DET_PROVIDERS[@]}"; do
         __copyet_ui_info "($((idx + 1))) ${__COPYET_DET_LABELS[$idx]}"
     done
-    printf '| Select provider [1-%d] (default 1): ' "${#__COPYET_DET_PROVIDERS[@]}"
+    printf '\n'
+    __copyet_ui_prompt "Select provider [1-${#__COPYET_DET_PROVIDERS[@]}] (default 1): "
     IFS= read -r choice || choice=""
     [ -n "$choice" ] || choice="1"
 
@@ -329,12 +333,16 @@ __copyet_cmd_envcreate() {
     if [ "$interactive" -eq 1 ]; then
         local domain_sel="" domain="" action_sel=""
         printf '\n'
-        __copyet_ui_header "copyet envcreate"
+        __copyet_ui_box "pyet envcreate" \
+            "Create a new Python/container env or adopt an" \
+            "existing one into a declarative copyet module."
+
         printf '\n'
         __copyet_ui_info "Select environment domain:"
         __copyet_ui_info "(1) Python environment (Conda / Mamba / Venv)"
         __copyet_ui_info "(2) Container image (Apptainer / Singularity)"
-        printf 'Select [1-2]: '
+        printf '\n'
+        __copyet_ui_prompt "Select [1-2]: "
         IFS= read -r domain_sel || return 1
         case "$domain_sel" in
             1|python|py)       domain="python" ;;
@@ -351,7 +359,8 @@ __copyet_cmd_envcreate() {
             __copyet_ui_info "(1) Create new Conda / Mamba environment"
             __copyet_ui_info "(2) Create new Python venv"
             __copyet_ui_info "(3) Adopt existing Python environment (auto-detect)"
-            printf 'Select [1-3]: '
+            printf '\n'
+            __copyet_ui_prompt "Select [1-3]: "
             IFS= read -r action_sel || return 1
             case "$action_sel" in
                 1|conda) mode="create"; mod_type="conda" ;;
@@ -366,7 +375,8 @@ __copyet_cmd_envcreate() {
             __copyet_ui_info "Container image action:"
             __copyet_ui_info "(1) Pull new container image (Apptainer / Singularity)"
             __copyet_ui_info "(2) Adopt existing .sif / sandbox (auto-detect)"
-            printf 'Select [1-2]: '
+            printf '\n'
+            __copyet_ui_prompt "Select [1-2]: "
             IFS= read -r action_sel || return 1
             case "$action_sel" in
                 1|pull|create) mode="create"; mod_type="apptainer" ;;
@@ -381,9 +391,9 @@ __copyet_cmd_envcreate() {
         if [ "$mode" = "adopt" ]; then
             printf '\n'
             if [ "$domain" = "python" ]; then
-                printf 'Path to existing Python env directory:\n> '
+                __copyet_ui_prompt "Path to existing Python env directory: "
             else
-                printf 'Path to existing container image (.sif or sandbox):\n> '
+                __copyet_ui_prompt "Path to existing container image (.sif or sandbox): "
             fi
             IFS= read -r target_path || return 1
             target_path="$(__copyet_mod_trim "$target_path")"
@@ -414,6 +424,7 @@ __copyet_cmd_envcreate() {
             __copyet_ui_kv "Inferred history" "$__COPYET_ADOPT_HINT" 16
             __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) [${manager}]" 16
 
+            printf '\n'
             if [ "$__COPYET_ADOPT_AMBIGUOUS" -eq 1 ]; then
                 __copyet_ui_warn "Original provider missing or ambiguous; choose a working provider below."
                 __copyet_envcreate_pick_provider_interactive "$mod_type" || return 1
@@ -435,8 +446,13 @@ __copyet_cmd_envcreate() {
             if [ "$mod_type" = "conda" ]; then
                 local def_py="${__COPYET_CFG_DEFAULT_PYTHON:-latest}"
                 printf '\n'
-                __copyet_ui_info "Tip: Match Python version to the packages you plan to install (ML/GPU stacks often lag the newest Python)."
-                printf "Python version (e.g. 3.11, 3.12, 'latest', or 'none') [%s]: " "$def_py"
+                __copyet_ui_info "Python version for this Conda environment:"
+                __copyet_ui_info "  - Specific version (e.g., 3.11, 3.12)"
+                __copyet_ui_info "  - Press Enter or 'latest' for the newest compatible Python"
+                __copyet_ui_info "  - 'none' for a non-Python environment"
+                __copyet_ui_info "Tip: Match Python to the packages you plan to install (ML/GPU stacks often lag newest Python)."
+                printf '\n'
+                __copyet_ui_prompt "Python version [${def_py}]: "
                 IFS= read -r py_ver || py_ver=""
                 py_ver="$(__copyet_mod_trim "$py_ver")"
                 [ -n "$py_ver" ] || py_ver="$def_py"
@@ -447,7 +463,8 @@ __copyet_cmd_envcreate() {
                 __copyet_ui_info "(1) conda-forge (recommended — open-source, avoids Anaconda ToS)"
                 __copyet_ui_info "(2) Provider default channels (uses ~/.condarc or site .condarc)"
                 __copyet_ui_info "(3) Custom channel(s)"
-                printf 'Select [1-3] (default 1): '
+                printf '\n'
+                __copyet_ui_prompt "Select [1-3] (default 1): "
                 IFS= read -r ch_sel || ch_sel=""
                 ch_sel="$(__copyet_mod_trim "$ch_sel")"
                 [ -n "$ch_sel" ] || ch_sel="1"
@@ -461,7 +478,8 @@ __copyet_cmd_envcreate() {
                         conda_channels=()
                         ;;
                     3)
-                        printf 'Channel name(s) or URL(s) (space-separated): '
+                        printf '\n'
+                        __copyet_ui_prompt "Channel name(s) or URL(s) (space-separated): "
                         IFS= read -r custom_ch || custom_ch=""
                         local ch_parts=()
                         read -r -a ch_parts <<< "$custom_ch"
@@ -470,6 +488,7 @@ __copyet_cmd_envcreate() {
                                 [ -n "$ch_item" ] && conda_channels+=("$ch_item")
                             done
                         fi
+                        printf '\n'
                         if __copyet_ui_confirm "Override default channels?" "y"; then
                             override_channels=1
                         fi
@@ -481,19 +500,67 @@ __copyet_cmd_envcreate() {
                 esac
             elif [ "$mod_type" = "apptainer" ]; then
                 printf '\n'
-                printf 'Container URI (e.g. docker://repo/image:tag): '
+                __copyet_ui_prompt "Container URI (e.g. docker://repo/image:tag): "
                 IFS= read -r uri || return 1
                 uri="$(__copyet_mod_trim "$uri")"
             fi
         fi
 
-        printf '\n'
-        printf 'Module name (e.g., myenv or app/1.0): '
-        IFS= read -r mod_name || return 1
-        mod_name="$(__copyet_mod_trim "$mod_name")"
+        # Resolve target module root early so we can validate module name & collisions immediately
+        local check_root=""
+        if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+            local check_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
+            check_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${check_cat}"
+        else
+            check_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+        fi
+
+        while true; do
+            printf '\n'
+            __copyet_ui_prompt "Module name (e.g., myenv or app/1.0): "
+            IFS= read -r mod_name || return 1
+            mod_name="$(__copyet_mod_trim "$mod_name")"
+
+            if [ -z "$mod_name" ]; then
+                __copyet_ui_err "Module name is required. Please enter a name."
+                continue
+            fi
+
+            if ! __copyet_mod_validate_id "$mod_name" 1; then
+                __copyet_ui_err "Invalid or reserved module name: '${mod_name}' (allowed: [a-zA-Z0-9._+-], no '..', leading '-', 'default' version, or CLI subcommands)."
+                continue
+            fi
+
+            local chk_base="" chk_ver="" chk_file=""
+            case "$mod_name" in
+                */*)
+                    chk_base="${mod_name%%/*}"
+                    chk_ver="${mod_name#*/}"
+                    chk_file="${check_root}/${chk_base}/${chk_ver}.copyet"
+                    if [ -f "${check_root}/${chk_base}.copyet" ]; then
+                        __copyet_ui_err "Collision: flat module '${chk_base}.copyet' already exists under ${check_root}. Choose a different name or promote it with 'pyet envmanage rename'."
+                        continue
+                    fi
+                    ;;
+                *)
+                    chk_base="$mod_name"
+                    chk_file="${check_root}/${mod_name}.copyet"
+                    if [ -d "${check_root}/${chk_base}" ]; then
+                        __copyet_ui_err "Collision: versioned folder '${chk_base}/' already exists under ${check_root}. Use '${chk_base}/<version>' instead."
+                        continue
+                    fi
+                    ;;
+            esac
+
+            if [ -e "$chk_file" ] && [ "$force" -eq 0 ]; then
+                __copyet_ui_err "Module '${mod_name}' already exists (${chk_file}). Choose another name or re-run with --force."
+                continue
+            fi
+            break
+        done
 
         if [ "$mode" = "create" ] && [ -n "$mod_name" ]; then
-            local preview_path="" display_path=""
+            local preview_path="" display_path="" path_sel=""
             local preview_gbase=""
             if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
                 preview_gbase="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
@@ -504,18 +571,46 @@ __copyet_cmd_envcreate() {
                 local tilde='~'
                 display_path="${tilde}/${display_path#"${HOME}/"}"
             fi
-            printf 'Target path [Enter for %s]: ' "$display_path"
-            IFS= read -r target_path || target_path=""
-            target_path="$(__copyet_mod_trim "$target_path")"
+
+            printf '\n'
+            __copyet_ui_info "Environment storage location:"
+            __copyet_ui_info "(1) Default: ${display_path}"
+            __copyet_ui_info "(2) Custom path"
+            printf '\n'
+            __copyet_ui_prompt "Select [1-2] (default 1): "
+            IFS= read -r path_sel || path_sel="1"
+            path_sel="$(__copyet_mod_trim "$path_sel")"
+            [ -n "$path_sel" ] || path_sel="1"
+            case "$path_sel" in
+                1)
+                    target_path=""
+                    ;;
+                2)
+                    printf '\n'
+                    __copyet_ui_prompt "Custom path: "
+                    IFS= read -r target_path || return 1
+                    target_path="$(__copyet_mod_trim "$target_path")"
+                    if [ -z "$target_path" ]; then
+                        __copyet_ui_err "Custom path cannot be empty."
+                        return 1
+                    fi
+                    ;;
+                *)
+                    __copyet_ui_err "Invalid selection: '${path_sel}'"
+                    return 1
+                    ;;
+            esac
         fi
 
-        printf 'Optional tags (comma-separated): '
+        printf '\n'
+        __copyet_ui_prompt "Optional tags (comma-separated, Enter to skip): "
         IFS= read -r tags || tags=""
 
         printf '\n'
         if __copyet_ui_confirm "Add Lmod / PATH / env dependencies?" "n"; then
             local dep_in=""
-            printf 'Lmod modules (space-separated, Enter to skip): '
+            printf '\n'
+            __copyet_ui_prompt "Lmod modules (space-separated, Enter to skip): "
             IFS= read -r dep_in || dep_in=""
             if [ -n "$dep_in" ]; then
                 local lmod_parts=() lm=""
@@ -524,7 +619,8 @@ __copyet_cmd_envcreate() {
                     [ -n "$lm" ] && deps_lmod+=("$lm")
                 done
             fi
-            printf 'Extra env var (KEY=VAL, Enter to skip): '
+            printf '\n'
+            __copyet_ui_prompt "Extra env var (KEY=VAL, Enter to skip): "
             IFS= read -r dep_in || dep_in=""
             if [[ "$dep_in" == *=* ]]; then
                 env_keys+=("${dep_in%%=*}")
@@ -532,7 +628,8 @@ __copyet_cmd_envcreate() {
             fi
         fi
 
-        printf 'Short description (optional): '
+        printf '\n'
+        __copyet_ui_prompt "Short description (optional, Enter to skip): "
         IFS= read -r info_text || info_text=""
 
         if [[ "$mod_name" == */* ]]; then
@@ -702,7 +799,8 @@ __copyet_cmd_envcreate() {
                         __copyet_ui_info "(1) Retry with conda-forge (--override-channels -c conda-forge) [recommended]"
                         __copyet_ui_info "(2) Accept Anaconda ToS (pkgs/main & pkgs/r) now and retry"
                         __copyet_ui_info "(3) Cancel"
-                        printf 'Select [1-3] (default 1): '
+                        printf '\n'
+                        __copyet_ui_prompt "Select [1-3] (default 1): "
                         IFS= read -r tos_sel || tos_sel="3"
                         tos_sel="$(__copyet_mod_trim "$tos_sel")"
                         [ -n "$tos_sel" ] || tos_sel="1"
@@ -788,6 +886,40 @@ __copyet_cmd_envcreate() {
     if [ "$set_default" -eq 1 ] && [ -n "$ver_part" ]; then
         __copyet_ui_ok "Default symlink: ${mod_root}/${base_name}/default -> ${ver_part}.copyet"
     fi
+
+    local c_act="${__COPYET_C_BOLD:-}${__COPYET_C_GREEN:-}"
+    local c_note="${__COPYET_C_BOLD:-}${__COPYET_C_YELLOW:-}"
+    local c_rst="${__COPYET_C_RESET:-}"
+    local act_line="Activate   : ${c_act}pyet load ${mod_name}${c_rst}"
+    if [ -n "$ver_part" ] && [ "$set_default" -eq 1 ]; then
+        act_line="${act_line}  (or: ${c_act}pyet ${base_name}${c_rst})"
+    elif [ -z "$ver_part" ]; then
+        act_line="${act_line}  (or: ${c_act}pyet ${mod_name}${c_rst})"
+    fi
+
+    local note1="" note2=""
+    case "$mod_type" in
+        conda)
+            note1="${c_note}Note: Use 'pyet load' (not 'conda activate') so${c_rst}"
+            note2="${c_note}      copyet manages Lmod deps & clean rollback.${c_rst}"
+            ;;
+        venv)
+            note1="${c_note}Note: Use 'pyet load' (not 'source activate') so${c_rst}"
+            note2="${c_note}      copyet manages Lmod deps & clean rollback.${c_rst}"
+            ;;
+        apptainer)
+            note1="${c_note}Note: 'pyet load' opens an interactive shell; use${c_rst}"
+            note2="${c_note}      'pyet load --batch' + 'pyet-run' in jobs.${c_rst}"
+            ;;
+    esac
+
+    printf '\n'
+    __copyet_ui_box "Ready to Use" \
+        "$act_line" \
+        "Deactivate : pyet unload" \
+        "Inspect    : pyet info ${mod_name}" \
+        "$note1" \
+        "$note2"
 
     return 0
 }

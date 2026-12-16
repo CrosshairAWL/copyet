@@ -89,6 +89,67 @@ __copyet_ui_section() {
     fi
 }
 
+__copyet_ui_prompt() {
+    local text="$1"
+    printf '%s%s%s%s' "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" "$text" "${__COPYET_C_RESET:-}"
+}
+
+__copyet_ui_visible_len() {
+    local s="$1"
+    local plain=""
+    plain="$(printf '%s' "$s" | sed $'s/\033\\[[0-9;]*m//g')"
+    printf '%d' "${#plain}"
+}
+
+# Prints a compact bordered card:
+#   | <title> --------------------------------------
+#   | <line 1>                                     |
+#   ------------------------------------------------
+__copyet_ui_box() {
+    local title="$1"
+    shift
+    local lines=("$@")
+    local min_inner=52
+    local max_len="$min_inner"
+    local title_min=$(( ${#title} + 6 ))
+    local line="" vlen=0 pad=0 dashes=0 border=""
+
+    if [ "$title_min" -gt "$max_len" ]; then
+        max_len="$title_min"
+    fi
+
+    if [ "${#lines[@]}" -gt 0 ]; then
+        for line in "${lines[@]}"; do
+            vlen="$(__copyet_ui_visible_len "$line")"
+            if [ "$vlen" -gt "$max_len" ]; then
+                max_len="$vlen"
+            fi
+        done
+    fi
+
+    # Total width = "| " (2) + max_len + " |" (2) = max_len + 4
+    local total_width=$(( max_len + 4 ))
+    # Top line = "| " (2) + title + " " (1) + dashes
+    dashes=$(( total_width - ${#title} - 3 ))
+    [ "$dashes" -lt 3 ] && dashes=3
+    printf -v border '%*s' "$dashes" ''
+    border="${border// /-}"
+    printf '| %s%s%s %s\n' "${__COPYET_C_BOLD:-}" "$title" "${__COPYET_C_RESET:-}" "$border"
+
+    if [ "${#lines[@]}" -gt 0 ]; then
+        for line in "${lines[@]}"; do
+            vlen="$(__copyet_ui_visible_len "$line")"
+            pad=$(( max_len - vlen ))
+            [ "$pad" -lt 0 ] && pad=0
+            printf '| %s%*s |\n' "$line" "$pad" ''
+        done
+    fi
+
+    printf -v border '%*s' "$total_width" ''
+    border="${border// /-}"
+    printf '%s\n' "$border"
+}
+
 __copyet_ui_confirm() {
     local prompt="$1"
     local default_ans="${2:-n}"
@@ -99,7 +160,7 @@ __copyet_ui_confirm() {
         hint="[Y/n]"
     fi
 
-    printf '%s %s: ' "$prompt" "$hint"
+    __copyet_ui_prompt "${prompt} ${hint}: "
     if ! IFS= read -r reply; then
         reply=""
     fi
