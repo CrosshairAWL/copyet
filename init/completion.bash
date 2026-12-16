@@ -189,7 +189,7 @@ __copyet_complete() {
                 --manager)  mapfile -t COMPREPLY < <(compgen -W "conda mamba micromamba venv apptainer singularity" -- "$cur") ;;
                 --path)     mapfile -t COMPREPLY < <(compgen -f -- "$cur") ;;
                 *)
-                    mapfile -t COMPREPLY < <(compgen -W "--mode --type --name --path --python --uri --provider --source --manager --lmod --path-prepend --path-append --env --flag --tags --info --set-default --global --force --yes -h --help" -- "$cur")
+                    mapfile -t COMPREPLY < <(compgen -W "--mode --type --name --path --python --channel --override-channels --uri --provider --source --manager --lmod --path-prepend --path-append --env --flag --tags --info --set-default --global --force --yes -h --help" -- "$cur")
                     ;;
             esac
             ;;

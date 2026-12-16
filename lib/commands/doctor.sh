@@ -225,15 +225,15 @@ __copyet_doctor_system_report() {
     if declare -F __copyet_apptainer_detect_gpu >/dev/null 2>&1; then
         __copyet_apptainer_detect_gpu
         if [ -n "${__COPYET_GPU_FLAG:-}" ]; then
-            __copyet_ui_kv "GPU detect" "${__COPYET_GPU_VENDOR} (${__COPYET_GPU_FLAG})"
+            __copyet_ui_kv "GPU detect" "${__COPYET_GPU_VENDOR} (${__COPYET_GPU_FLAG})" 15
         else
-            __copyet_ui_kv "GPU detect" "none detected"
+            __copyet_ui_kv "GPU detect" "none detected" 15
         fi
     fi
 
-    __copyet_ui_kv "Limiter" "enabled=${__COPYET_CFG_LIMITER_ENABLE:-0}, cores=${__COPYET_CFG_LIMITER_CORES:-4}"
-    __copyet_ui_kv "Apptainer tmp" "${__COPYET_CFG_APPTAINER_TMPDIR:-<unset>}"
-    __copyet_ui_kv "Apptainer cache" "${__COPYET_CFG_APPTAINER_CACHEDIR:-<unset>}"
+    __copyet_ui_kv "Limiter" "enabled=${__COPYET_CFG_LIMITER_ENABLE:-0}, cores=${__COPYET_CFG_LIMITER_CORES:-4}" 15
+    __copyet_ui_kv "Apptainer tmp" "${__COPYET_CFG_APPTAINER_TMPDIR:-<unset>}" 15
+    __copyet_ui_kv "Apptainer cache" "${__COPYET_CFG_APPTAINER_CACHEDIR:-<unset>}" 15
 }
 
 __copyet_cmd_doctor() {

@@ -108,6 +108,15 @@ __copyet_conda_provider_prepare() {
     conda_sh="${__COPYET_CONDA_ROOT}/etc/profile.d/conda.sh"
     mamba_sh="${__COPYET_CONDA_ROOT}/etc/profile.d/mamba.sh"
 
+    local condabin_dir=""
+    local had_condabin=0
+    if [ -n "$__COPYET_CONDA_ROOT" ]; then
+        condabin_dir="${__COPYET_CONDA_ROOT}/condabin"
+        case ":${PATH:-}:" in
+            *":${condabin_dir}:"*) had_condabin=1 ;;
+        esac
+    fi
+
     case "$manager" in
         conda)
             if [ -n "$__COPYET_CONDA_ROOT" ] && [ -r "$conda_sh" ]; then
@@ -159,6 +168,15 @@ __copyet_conda_provider_prepare() {
             return 1
             ;;
     esac
+
+    # Track hook-added condabin on PATH so `pyet unload` restores caller PATH cleanly
+    if [ -n "$condabin_dir" ] && [ "$had_condabin" -eq 0 ] && declare -F __copyet_state_list_push >/dev/null 2>&1; then
+        case ":${PATH:-}:" in
+            *":${condabin_dir}:"*)
+                __copyet_state_list_push "COPYET_ACTIVE_PATH_PREPEND" "$condabin_dir"
+                ;;
+        esac
+    fi
 
     if ! declare -F "$manager" >/dev/null 2>&1 && ! command -v "$manager" >/dev/null 2>&1; then
         __copyet_ui_err "Manager '${manager}' is not available after hook initialization."

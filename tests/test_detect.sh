@@ -53,13 +53,14 @@ mkdir -p "$FIX_HOME/.local/bin" "$FIX_HOME/miniforge3/bin" "$MOCK_BIN" "$GLOBAL_
 cat > "$FIX_HOME/miniforge3/bin/mamba" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "create" ]; then
+    orig_args="$*"
     target=""
     while [ "$#" -gt 0 ]; do
         if [ "$1" = "-p" ]; then target="$2"; shift 2; continue; fi
         shift
     done
     mkdir -p "$target/conda-meta"
-    printf '# cmd: %s/bin/mamba create -p %s\n' "$HOME/miniforge3" "$target" > "$target/conda-meta/history"
+    printf '# cmd: %s/bin/mamba %s\n' "$HOME/miniforge3" "$orig_args" > "$target/conda-meta/history"
     exit 0
 fi
 exit 0
@@ -245,10 +246,11 @@ test_envcreate_cli() {
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
 
-            # 1. Create Conda env + default symlink
+            # 1. Create Conda env + default symlink + --channel / --override-channels
             pyet --no-color envcreate --mode create --type conda --name pytorch/2.4-cuda12.4 \
                 --provider lmod --source Anaconda3/2025.06-1 --manager conda \
-                --python 3.11 --lmod CUDA/12.4.0 --tags gpu,cuda12 --info 'PyTorch 2.4 GPU' --set-default
+                --python 3.11 --channel conda-forge --override-channels \
+                --lmod CUDA/12.4.0 --tags gpu,cuda12 --info 'PyTorch 2.4 GPU' --set-default
             pyet --no-color info pytorch
 
             # 2. Create Python Venv
@@ -279,6 +281,7 @@ test_envcreate_cli() {
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet" "envcreate created versioned Conda module"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/pytorch/default")" "2.4-cuda12.4.copyet" "envcreate --set-default created default symlink"
     [ -d "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta" ] && pass "envcreate built Conda env in default COPYET_DEFAULT_ENV_DIR" || fail "missing created Conda env"
+    assert_contains "$(cat "${FIX_HOME}/copyet-envs/pytorch_2.4-cuda12.4/conda-meta/history")" "--override-channels -c conda-forge" "envcreate forwards --override-channels and --channel to conda create"
     assert_contains "$out" "Lmod deps     : CUDA/12.4.0" "generated .copyet parses cleanly in pyet info"
     [ -f "${FIX_HOME}/copyet-envs/tools_postproc/pyvenv.cfg" ] && pass "envcreate built Python venv in default dir" || fail "missing created venv"
     [ -f "${FIX_HOME}/copyet-images/bio_blast-2.15.sif" ] && pass "envcreate pulled Apptainer .sif into default image dir" || fail "missing pulled sif"

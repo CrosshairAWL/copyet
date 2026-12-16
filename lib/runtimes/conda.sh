@@ -82,7 +82,14 @@ __copyet_runtime_conda_create() {
     local manager="$3"
     local env_path="$4"
     local py_ver="${5:-}"
-    local parent_dir=""
+    local override_channels="${6:-0}"
+    local extra_channels=()
+    local parent_dir="" ch=""
+
+    if [ "$#" -gt 6 ]; then
+        shift 6
+        extra_channels=("$@")
+    fi
 
     if [ -e "$env_path" ]; then
         __copyet_ui_err "Target Conda environment path already exists: '${env_path}'"
@@ -114,6 +121,14 @@ __copyet_runtime_conda_create() {
         fi
 
         local args=(create -y -p "$env_path")
+        if [ "$override_channels" -eq 1 ]; then
+            args+=(--override-channels)
+        fi
+        if [ "${#extra_channels[@]}" -gt 0 ]; then
+            for ch in "${extra_channels[@]}"; do
+                args+=(-c "$ch")
+            done
+        fi
         if [ -n "$py_ver" ]; then
             args+=("python=${py_ver}")
         fi

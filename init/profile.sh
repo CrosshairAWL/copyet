@@ -4,6 +4,8 @@
 # Must remain silent on stdout and safe for non-Bash/non-interactive shells.
 
 [ -n "${BASH_VERSION:-}" ] || return 0
+# Inside an interactive copyet container, yield to the mounted exit shim
+[ "${COPYET_IN_CONTAINER:-0}" != "1" ] || return 0
 
 __copyet_profile_init() {
     local script_path="${BASH_SOURCE[0]}"

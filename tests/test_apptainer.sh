@@ -75,8 +75,14 @@ log="${MOCK_APP_LOG:-/dev/null}"
     printf '\n'
     printf 'APPTAINER_BIND=%s\n' "${APPTAINER_BIND:-}"
     printf 'APPTAINERENV_PREPEND_PATH=%s\n' "${APPTAINERENV_PREPEND_PATH:-}"
+    printf 'APPTAINERENV_COPYET_IN_CONTAINER=%s\n' "${APPTAINERENV_COPYET_IN_CONTAINER:-}"
     printf 'APPTAINER_TMPDIR=%s\n' "${APPTAINER_TMPDIR:-}"
     printf 'APPTAINER_CACHEDIR=%s\n' "${APPTAINER_CACHEDIR:-}"
+    if declare -F pyet >/dev/null 2>&1 || declare -F copyet >/dev/null 2>&1; then
+        printf 'HOST_PYET_FN=present\n'
+    else
+        printf 'HOST_PYET_FN=absent\n'
+    fi
 } > "$log"
 
 if [ "${MOCK_SIMULATE_SHIM_EXIT:-0}" = "1" ] && [ "${1:-}" = "run" ]; then
@@ -297,6 +303,10 @@ test_interactive_mode_traps_and_shim() {
         "appends shim bind without clobbering caller APPTAINER_BIND"
     assert_contains "$log_txt" "APPTAINERENV_PREPEND_PATH=/tmp/.copyet-shim" \
         "prepends container shim dir via APPTAINERENV_PREPEND_PATH"
+    assert_contains "$log_txt" "APPTAINERENV_COPYET_IN_CONTAINER=1" \
+        "exports APPTAINERENV_COPYET_IN_CONTAINER=1 for interactive container"
+    assert_contains "$log_txt" "HOST_PYET_FN=absent" \
+        "unsets exported host pyet/copyet functions before execing interactive container"
     assert_contains "$log_txt" "Inside copyet container: pt_sif" "in-container pyet active shim works"
     assert_not_contains "$log_txt" "SHOULD_NOT_REACH" "in-container pyet exit terminates container shell"
 

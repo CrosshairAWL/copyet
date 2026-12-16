@@ -259,16 +259,20 @@ __copyet_apptainer_run_interactive() {
         chmod 755 "${shim_dir}/pyet" "${shim_dir}/copyet"
     fi
 
-    # Save prior bind & prepend-path vars (non-clobbering)
+    # Save prior bind, prepend-path & in-container marker vars (non-clobbering)
     local saved_ab_set=0 saved_ab_val=""
     local saved_sb_set=0 saved_sb_val=""
     local saved_ap_set=0 saved_ap_val=""
     local saved_sp_set=0 saved_sp_val=""
+    local saved_aic_set=0 saved_aic_val=""
+    local saved_sic_set=0 saved_sic_val=""
 
     [ -n "${APPTAINER_BIND+x}" ] && { saved_ab_set=1; saved_ab_val="$APPTAINER_BIND"; }
     [ -n "${SINGULARITY_BIND+x}" ] && { saved_sb_set=1; saved_sb_val="$SINGULARITY_BIND"; }
     [ -n "${APPTAINERENV_PREPEND_PATH+x}" ] && { saved_ap_set=1; saved_ap_val="$APPTAINERENV_PREPEND_PATH"; }
     [ -n "${SINGULARITYENV_PREPEND_PATH+x}" ] && { saved_sp_set=1; saved_sp_val="$SINGULARITYENV_PREPEND_PATH"; }
+    [ -n "${APPTAINERENV_COPYET_IN_CONTAINER+x}" ] && { saved_aic_set=1; saved_aic_val="$APPTAINERENV_COPYET_IN_CONTAINER"; }
+    [ -n "${SINGULARITYENV_COPYET_IN_CONTAINER+x}" ] && { saved_sic_set=1; saved_sic_val="$SINGULARITYENV_COPYET_IN_CONTAINER"; }
 
     local shim_bind="${shim_dir}:${container_shim_dir}"
     if [ -n "${APPTAINER_BIND:-}" ]; then
@@ -293,17 +297,27 @@ __copyet_apptainer_run_interactive() {
         export SINGULARITYENV_PREPEND_PATH="$container_shim_dir"
     fi
 
+    export APPTAINERENV_COPYET_IN_CONTAINER="1"
+    export SINGULARITYENV_COPYET_IN_CONTAINER="1"
+
     # Save caller INT/TERM traps before setting temporary cleanup trap
     saved_int_trap="$(trap -p INT || true)"
     saved_term_trap="$(trap -p TERM || true)"
     trap '__copyet_apptainer_cleanup_shim' INT TERM
 
+    # Run inside a subshell with host copyet/pyet functions unset so exported
+    # BASH_FUNC_copyet%%/BASH_FUNC_pyet%% never shadow the in-container exit shim.
+    # Avoid `exec` so Apptainer's SIGHUP exit returns status 129 cleanly without
+    # the host shell printing a noisy multi-line `Hangup (...)` subshell dump.
     __copyet_ui_info "Launching interactive container shell (run 'pyet exit' or 'exit' to leave)..."
-    if [ "${#__COPYET_APPTAINER_FLAGS[@]}" -gt 0 ]; then
-        "$container_bin" run "${__COPYET_APPTAINER_FLAGS[@]}" "$env_path" || run_rc=$?
-    else
-        "$container_bin" run "$env_path" || run_rc=$?
-    fi
+    (
+        unset -f copyet pyet 2>/dev/null || true
+        if [ "${#__COPYET_APPTAINER_FLAGS[@]}" -gt 0 ]; then
+            "$container_bin" run "${__COPYET_APPTAINER_FLAGS[@]}" "$env_path"
+        else
+            "$container_bin" run "$env_path"
+        fi
+    ) || run_rc=$?
 
     # Detect intentional `pyet exit` before deleting temp shim dir
     if [ -e "${shim_dir}/.exited_by_shim" ]; then
@@ -319,6 +333,8 @@ __copyet_apptainer_run_interactive() {
     if [ "$saved_sb_set" -eq 1 ]; then export SINGULARITY_BIND="$saved_sb_val"; else unset SINGULARITY_BIND; fi
     if [ "$saved_ap_set" -eq 1 ]; then export APPTAINERENV_PREPEND_PATH="$saved_ap_val"; else unset APPTAINERENV_PREPEND_PATH; fi
     if [ "$saved_sp_set" -eq 1 ]; then export SINGULARITYENV_PREPEND_PATH="$saved_sp_val"; else unset SINGULARITYENV_PREPEND_PATH; fi
+    if [ "$saved_aic_set" -eq 1 ]; then export APPTAINERENV_COPYET_IN_CONTAINER="$saved_aic_val"; else unset APPTAINERENV_COPYET_IN_CONTAINER; fi
+    if [ "$saved_sic_set" -eq 1 ]; then export SINGULARITYENV_COPYET_IN_CONTAINER="$saved_sic_val"; else unset SINGULARITYENV_COPYET_IN_CONTAINER; fi
 
     # Clean up host-side module state since the interactive container session ended
     __copyet_state_rollback_all

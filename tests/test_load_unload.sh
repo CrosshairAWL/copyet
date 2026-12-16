@@ -124,7 +124,10 @@ exit 0
 EOF
 chmod +x "$CONDA_ROOT_MOCK/bin/conda"
 
-cat > "$CONDA_ROOT_MOCK/etc/profile.d/conda.sh" <<'EOF'
+cat > "$CONDA_ROOT_MOCK/etc/profile.d/conda.sh" <<EOF
+export PATH="${CONDA_ROOT_MOCK}/condabin:\$PATH"
+EOF
+cat >> "$CONDA_ROOT_MOCK/etc/profile.d/conda.sh" <<'EOF'
 conda() {
     local sub="${1:-}"
     shift || true
@@ -483,6 +486,7 @@ test_conda_mamba_micromamba() {
 
     assert_contains "$out" "CONDA_PRE=${CONDA_ENV_OK}" "shorthand pyet pt_conda activates Conda env"
     assert_contains "$out" "CONDA_VAR=active_pt" "Conda module sets [env]"
+    assert_not_contains "$conda_path_post" "${CONDA_ROOT_MOCK}/condabin" "unload removes hook-added condabin from PATH"
     assert_contains "$out" "CONDA_LMOD=CUDA/12.4.0:Anaconda3/2025.06-1" "Conda Lmod provider + deps loaded"
     assert_contains "$out" "CONDA_POST=<unset>" "pyet exit deactivates Conda env"
     assert_contains "$out" "CONDA_LMOD_POST=<unset>" "pyet exit unloads Lmod provider and deps"

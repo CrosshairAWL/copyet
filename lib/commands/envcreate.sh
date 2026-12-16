@@ -14,6 +14,8 @@ Options:
   --name <name[/ver]>         Module ID (flat or Lmod-style <name>/<version>)
   --path <dir|file>           Target env dir / .sif path (optional in create mode)
   --python <ver>              Python version for Conda env creation (e.g., 3.11)
+  --channel <ch>              Repeatable Conda channel (e.g., conda-forge)
+  --override-channels         Ignore default Conda channels (use with --channel)
   --uri <uri>                 Container URI for Apptainer pull (e.g., docker://...)
   --provider <prov>           lmod | system | local | none
   --source <src>              Lmod module name, install root, binary path, or none
@@ -142,6 +144,8 @@ __copyet_cmd_envcreate() {
     local provider="" source_ref="" manager=""
     local tags="" info_text=""
     local set_default=0 is_global=0 global_cat="" force=0 auto_yes=0
+    local override_channels=0
+    local conda_channels=()
     local deps_lmod=()
     local deps_pre=()
     local deps_app=()
@@ -188,6 +192,15 @@ __copyet_cmd_envcreate() {
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--python requires a version"; return 2; }
                 py_ver="$2"
                 shift 2
+                ;;
+            --channel|-c)
+                [ "$#" -ge 2 ] || { __copyet_ui_err "--channel requires a channel name or URL"; return 2; }
+                conda_channels+=("$2")
+                shift 2
+                ;;
+            --override-channels)
+                override_channels=1
+                shift
                 ;;
             --uri)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--uri requires a container URI"; return 2; }
@@ -563,7 +576,7 @@ __copyet_cmd_envcreate() {
         __copyet_ui_info "Creating ${mod_type} target at ${target_path}..."
         case "$mod_type" in
             conda)
-                __copyet_runtime_conda_create "$provider" "$source_ref" "$manager" "$target_path" "$py_ver" || return 1
+                __copyet_runtime_conda_create "$provider" "$source_ref" "$manager" "$target_path" "$py_ver" "$override_channels" ${conda_channels[@]+"${conda_channels[@]}"} || return 1
                 ;;
             venv)
                 __copyet_runtime_venv_create "$provider" "$source_ref" "$target_path" || return 1

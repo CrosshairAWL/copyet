@@ -189,7 +189,8 @@ Short description (optional): Legacy experiment environment
 ```bash
 # Create a new Conda env (into COPYET_DEFAULT_ENV_DIR unless --path is set)
 pyet envcreate --mode create --type conda --name pytorch/2.4-cuda12.4 \
-  --python 3.11 --lmod CUDA/12.4.0 --tags gpu,cuda12 --set-default
+  --python 3.11 --channel conda-forge --override-channels \
+  --lmod CUDA/12.4.0 --tags gpu,cuda12 --set-default
 
 # Create a Python Venv using an Lmod Python module
 pyet envcreate --mode create --type venv --name tools/postproc \
