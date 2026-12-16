@@ -360,10 +360,29 @@ test_manage_delete() {
         fail "left dangling default symlink"
     fi
 
-    # Delete pytorch/2.4-final --delete-target -y -> removes module, empty pytorch/ dir, AND Conda env
+    # Seed ~/.conda/environments.txt to verify stale Conda registry cleanup
+    mkdir -p "$FIX_HOME/.conda"
+    printf '%s\n/keep/other_env\n' "$ENVS_DIR/pytorch_2.4-final" > "$FIX_HOME/.conda/environments.txt"
+
+    # Interactive option (2) without typing 'yes' must cancel cleanly at Danger Zone
+    local cancel_out
+    cancel_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '2\ny\n' | pyet --no-color manage delete pytorch/2.4-final
+    " 2>&1)"
+    assert_contains "$cancel_out" "Unregister from copyet only" "delete menu labels option 1 as unregister"
+    assert_contains "$cancel_out" "DANGER: Irreversible Deletion" "delete option 2 shows Danger Zone card"
+    assert_contains "$cancel_out" "Cancelled — nothing was deleted." "typing 'y' instead of 'yes' cancels permanent deletion"
+    if [ -f "$USER_MODS/pytorch/2.4-final.copyet" ] && [ -d "$ENVS_DIR/pytorch_2.4-final" ]; then
+        pass "cancelled Danger Zone preserves both module and target"
+    else
+        fail "cancelled Danger Zone deleted files unexpectedly"
+    fi
+
+    # Interactive option (2) + typing 'yes' permanently deletes module, target, and conda registry entry
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color manage delete pytorch/2.4-final --delete-target -y >/dev/null
+        printf '2\nyes\n' | pyet --no-color manage delete pytorch/2.4-final >/dev/null
     "
     if [ ! -e "$USER_MODS/pytorch" ]; then
         pass "delete removes empty pytorch/ dir after last version removed"
@@ -371,9 +390,14 @@ test_manage_delete() {
         fail "pytorch/ dir remained"
     fi
     if [ ! -e "$ENVS_DIR/pytorch_2.4-final" ]; then
-        pass "delete --delete-target removes underlying Conda env"
+        pass "delete confirmed with 'yes' removes underlying Conda env"
     else
         fail "Conda env remained"
+    fi
+    if ! grep -q "pytorch_2.4-final" "$FIX_HOME/.conda/environments.txt" && grep -q "/keep/other_env" "$FIX_HOME/.conda/environments.txt"; then
+        pass "delete removes deleted Conda env from ~/.conda/environments.txt while preserving others"
+    else
+        fail "failed cleaning ~/.conda/environments.txt"
     fi
 }
 

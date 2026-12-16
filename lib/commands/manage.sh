@@ -177,6 +177,36 @@ __copyet_manage_safe_delete_path() {
     rm -rf -- "$norm"
 }
 
+# Removes a deleted Conda env path from ~/.conda/environments.txt if present.
+__copyet_manage_clean_conda_registry() {
+    local target="$1"
+    local reg_file="${HOME:-}/.conda/environments.txt"
+    local norm_target="" line="" norm_line="" tmp_reg="" changed=0
+
+    [ -n "$target" ] && [ -f "$reg_file" ] && [ -w "$reg_file" ] || return 0
+    norm_target="$(__copyet_registry_norm_dir "$target")"
+    tmp_reg="$(mktemp "${reg_file}.tmp.XXXXXX" 2>/dev/null || true)"
+    [ -n "$tmp_reg" ] || return 0
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        [ -n "$line" ] || continue
+        norm_line="$(__copyet_registry_norm_dir "$line")"
+        if [ "$norm_line" = "$norm_target" ]; then
+            changed=1
+            continue
+        fi
+        printf '%s\n' "$line" >> "$tmp_reg"
+    done < "$reg_file"
+
+    if [ "$changed" -eq 1 ]; then
+        mv -f -- "$tmp_reg" "$reg_file" 2>/dev/null || rm -f -- "$tmp_reg"
+    else
+        rm -f -- "$tmp_reg"
+    fi
+    return 0
+}
+
 # --- Interactive Module Picker & Lmod Helpers ---
 
 # Scans scope_root and prompts user to pick a module by number (or name).
@@ -1336,6 +1366,11 @@ __copyet_manage_delete() {
         __COPYET_EM_SHARED_REFS=()
     fi
 
+    if [ -n "${COPYET_ACTIVE_MODULE:-}" ] && [ "$COPYET_ACTIVE_MODULE" = "$mod_id" ]; then
+        printf '\n'
+        __copyet_ui_warn "Module '${mod_id}' is currently loaded in this shell; run 'pyet unload' after deleting."
+    fi
+
     if [ "${#__COPYET_EM_SHARED_REFS[@]}" -gt 0 ]; then
         printf '\n'
         __copyet_ui_warn "Target '${env_path}' is ALSO referenced by: ${__COPYET_EM_SHARED_REFS[*]}"
@@ -1343,21 +1378,13 @@ __copyet_manage_delete() {
 
     local remove_target=0
     if [ "$delete_target" -eq 1 ]; then
-        if [ "$auto_yes" -eq 0 ]; then
-            printf '\n'
-            if ! __copyet_ui_confirm "Delete module '${mod_id}' AND underlying ${mod_type:-target} '${env_path}'?" "n"; then
-                printf '\n'
-                __copyet_ui_info "Cancelled."
-                return 0
-            fi
-        fi
         remove_target=1
     elif [ "$module_only" -eq 1 ]; then
         if [ "$auto_yes" -eq 0 ]; then
             printf '\n'
-            if ! __copyet_ui_confirm "Delete module file '${mod_file}' (keeping target '${env_path}')?" "n"; then
+            if ! __copyet_ui_confirm "Unregister module '${mod_id}' from copyet (keep '${env_path}')?" "n"; then
                 printf '\n'
-                __copyet_ui_info "Cancelled."
+                __copyet_ui_info "Cancelled — nothing was deleted."
                 return 0
             fi
         fi
@@ -1369,8 +1396,8 @@ __copyet_manage_delete() {
             local del_choice=""
             printf '\n'
             __copyet_ui_header "Delete '${mod_id}' (${mod_file})"
-            __copyet_ui_info "(1) Delete module file only (keep ${env_path:-target})"
-            __copyet_ui_info "(2) Delete module file AND underlying target (${env_path:-none})"
+            __copyet_ui_info "(1) Unregister from copyet only   (keep ${env_path:-target} on disk)"
+            __copyet_ui_info "(2) Delete permanently            (remove module AND ${env_path:-none})"
             __copyet_ui_info "(3) Cancel"
             printf '\n'
             __copyet_ui_prompt "Select [1-3] (default 3): "
@@ -1382,10 +1409,32 @@ __copyet_manage_delete() {
                 2) remove_target=1 ;;
                 *)
                     printf '\n'
-                    __copyet_ui_info "Cancelled."
+                    __copyet_ui_info "Cancelled — nothing was deleted."
                     return 0
                     ;;
             esac
+        fi
+    fi
+
+    # Final Danger Zone confirmation before permanent target deletion (unless -y)
+    if [ "$remove_target" -eq 1 ] && [ "$auto_yes" -eq 0 ]; then
+        local c_red="${__COPYET_C_BOLD:-}${__COPYET_C_RED:-}"
+        local c_rst="${__COPYET_C_RESET:-}"
+        local danger_reply=""
+        printf '\n'
+        __copyet_ui_box "${c_red}DANGER: Irreversible Deletion${c_rst}" \
+            "${c_red}This will permanently delete:${c_rst}" \
+            "  Module : ${mod_file}" \
+            "  Target : ${env_path:-<none>}" \
+            "${c_red}This action CANNOT be undone.${c_rst}"
+        printf '\n'
+        __copyet_ui_prompt "Type 'yes' to confirm permanent deletion (Enter to cancel): "
+        IFS= read -r danger_reply || danger_reply=""
+        danger_reply="$(__copyet_mod_trim "$danger_reply")"
+        if [ "$danger_reply" != "yes" ]; then
+            printf '\n'
+            __copyet_ui_info "Cancelled — nothing was deleted."
+            return 0
         fi
     fi
 
@@ -1408,6 +1457,9 @@ __copyet_manage_delete() {
     if [ "$remove_target" -eq 1 ] && [ -n "$env_path" ]; then
         if [ -e "$env_path" ]; then
             if __copyet_manage_safe_delete_path "$env_path"; then
+                if [ "$mod_type" = "conda" ]; then
+                    __copyet_manage_clean_conda_registry "$env_path"
+                fi
                 __copyet_ui_ok "Deleted underlying target: ${env_path}"
             else
                 return 1

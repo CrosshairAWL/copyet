@@ -138,7 +138,9 @@ __copyet_ui_box() {
     local lines=("$@")
     local min_inner=52
     local max_len="$min_inner"
-    local title_min=$(( ${#title} + 6 ))
+    local title_vlen=0
+    title_vlen="$(__copyet_ui_visible_len "$title")"
+    local title_min=$(( title_vlen + 6 ))
     local line="" vlen=0 pad=0 dashes=0 border=""
 
     if [ "$title_min" -gt "$max_len" ]; then
@@ -157,7 +159,7 @@ __copyet_ui_box() {
     # Total width = "| " (2) + max_len + " |" (2) = max_len + 4
     local total_width=$(( max_len + 4 ))
     # Top line = "| " (2) + title + " " (1) + dashes
-    dashes=$(( total_width - ${#title} - 3 ))
+    dashes=$(( total_width - title_vlen - 3 ))
     [ "$dashes" -lt 3 ] && dashes=3
     printf -v border '%*s' "$dashes" ''
     border="${border// /-}"
