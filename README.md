@@ -2,7 +2,7 @@
 
 **copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired lifecycle manager for **Conda/Mamba/Micromamba**, **Python venv**, and **Apptainer/Singularity** environments on HPC clusters and Linux workstations.
 
-`v0.1.0` · [MIT License](LICENSE) · [User Guide](USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](ARCHITECTURE.md)
+`v0.1.0` · [MIT License](LICENSE) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md)
 
 Both **`copyet`** and its short alias **`pyet`** work identically (with tab completion).
 
@@ -135,9 +135,9 @@ See [etc/copyet.conf.example](etc/copyet.conf.example) for all supported keys (l
 
 | Document | Contents |
 | :--- | :--- |
-| [USER_GUIDE.md](USER_GUIDE.md) | End-to-end guide for users & cluster admins, `.copyet` schema reference, Slurm/OOD workflows, and troubleshooting |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | End-to-end guide for users & cluster admins, `.copyet` schema reference, Slurm/OOD workflows, and troubleshooting |
 | [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Internal design, security model, and Phase 2 roadmap |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Internal design, security model, and Phase 2 roadmap |
 | [etc/copyet.conf.example](etc/copyet.conf.example) | Annotated site/user configuration reference |
 
 ---

@@ -1,6 +1,6 @@
 # Agent Rules for `copyet`
 
-Non-negotiable constraints for all work in this repository. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and milestone breakdown.
+Non-negotiable constraints for all work in this repository. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and milestone breakdown.
 
 - **Pure Bash only**: Target Bash >= 4.4 with standard POSIX coreutils (`find`, `awk`, `sed`, `grep`, `readlink`, `realpath`, `mktemp`, `column`). Zero runtime dependencies on Python, `jq`, or `yq`.
 - **Target OS**: Rocky Linux 9+ (primary HPC target) and Debian/Ubuntu.
@@ -18,7 +18,7 @@ Non-negotiable constraints for all work in this repository. See [ARCHITECTURE.md
 
 - **Strict Git ban**: Never execute `git` CLI commands or read `.git/`, `.env*`, or credential/key files.
 - **Context without `.git/`**:
-  - Read `VERSION` (single source of truth for `copyet` version; never use `git describe`), `CHANGELOG.md`, `ARCHITECTURE.md`, and workspace source files to determine current state.
+  - Read `VERSION` (single source of truth for `copyet` version; never use `git describe`), `CHANGELOG.md`, `docs/ARCHITECTURE.md`, and workspace source files to determine current state.
   - When branch, commit-history, or staged-diff context is genuinely needed (e.g., release notes, PR/MR summary, or splitting commits), ask the user to paste the minimal command output (`git status -s`, `git diff --staged`, `git branch -vv`, or `git log <base>..HEAD --oneline`); never ask for `git remote -v` or `.git/config`. If skipped, rely on the current session's modified files and `VERSION`.
 - **Always output ready-to-run Git commands**: At the end of every milestone, fix, or release-prep turn, provide a copy-pasteable block for the user to run locally:
   - Explicit `git add <exact-paths>` (never `git add -A`).

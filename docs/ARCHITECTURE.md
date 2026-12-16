@@ -1,6 +1,6 @@
 # copyet — Architecture & Phase 1 Plan
 
-**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired environment and container lifecycle manager for HPC clusters and Linux workstations. See [AGENTS.md](AGENTS.md) for non-negotiable engineering constraints.
+**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired environment and container lifecycle manager for HPC clusters and Linux workstations. See [AGENTS.md](../AGENTS.md) for non-negotiable engineering constraints.
 
 ## Contents
 
@@ -39,13 +39,13 @@ copyet/
 │   ├── core/
 │   │   ├── dispatch.sh             # Global flags & subcommand router
 │   │   ├── config.sh               # Loads defaults -> site copyet.conf -> local copyet.conf
-│   │   ├── ui.sh                   # TTY-aware ANSI colors, headers, prompts, error helpers
+│   │   ├── ui.sh                   # TTY-aware ANSI colors, 72-col wrap, splash cards, prompts
 │   │   ├── module_io.sh            # Safe INI .copyet parser, validator, atomic writer
 │   │   ├── registry.sh             # COPYET_MODULEPATH & <name>/<version> discovery/precedence
-│   │   ├── state.sh                # Active module state & exact rollback stack
+│   │   ├── state.sh                # Active module state, swap-aware Lmod & exact rollback stack
 │   │   └── limiter.sh              # Login-node CPU/thread limiter outside scheduler jobs
 │   ├── providers/
-│   │   ├── detect.sh               # Provider scanning + "forgot creator/platform" heuristics
+│   │   ├── detect.sh               # Provider scanning, unmanaged target discovery & adopt heuristics
 │   │   ├── conda_provider.sh       # Anaconda, Miniconda, Miniforge, Mamba, Micromamba
 │   │   ├── python_provider.sh      # System Python, Lmod Python, local PATH Python
 │   │   └── container_provider.sh   # Apptainer / Singularity (Phase 2 slots: Docker, Podman)
@@ -64,23 +64,28 @@ copyet/
 │       ├── use.sh                  # Lmod-style `use` / `unuse` for COPYET_MODULEPATH
 │       ├── doctor.sh               # Diagnostics & module validation (`doctor [mod|--all]`)
 │       ├── ss.sh                   # Slurm submit-script scanner (Open OnDemand Job Composer)
-│       ├── create.sh            # Create new env/image OR adopt existing + generate .copyet
-│       └── manage.sh            # Rename, edit, delete modules & underlying envs/images
+│       ├── create.sh               # Create new env/image OR adopt existing + generate .copyet
+│       └── manage.sh               # Rename, edit, set-default, delete modules & underlying targets
 ├── etc/
 │   └── copyet.conf.example         # Documented site/local config template
 ├── share/
 │   └── container-shims/            # Helper shims bound into containers (in-container exit hook)
+├── docs/
+│   ├── ARCHITECTURE.md             # Internal design, schema, security model & Phase 2 roadmap
+│   └── USER_GUIDE.md               # End-to-end user & cluster admin handbook
 ├── tests/
 │   ├── run_tests.sh                # Zero-dependency Pure Bash test harness
+│   ├── test_m1_foundation.sh
 │   ├── test_module_io.sh
 │   ├── test_registry.sh
 │   ├── test_detect.sh
 │   ├── test_load_unload.sh
+│   ├── test_apptainer.sh
 │   ├── test_ss.sh
 │   └── test_manage.sh
-├── ARCHITECTURE.md
 ├── AGENTS.md
 ├── CHANGELOG.md
+├── LICENSE
 └── README.md
 ```
 
@@ -222,7 +227,9 @@ Inside any root in `COPYET_MODULEPATH`, both **Lmod-style versioned folders** an
 | `COPYET_BYADMIN_MODULES_DIR` | `~/.local/share/copyet/modules-byadmin` | — | Admin-provided user-request modules |
 | `COPYET_GLOBAL_MODULES_DIR` | `<global-prefix>/modules` *(if present)* | `<prefix>/modules` | Parent of global category roots (`core/` default) |
 | `COPYET_DEFAULT_GLOBAL_CATEGORY` | — | `core` | Default category subdir when using `--global` |
-| `COPYET_DEFAULT_ENV_DIR` | `~/copyet-envs` | `<prefix>/envs` | Default target dir for `create` Conda/Venv envs |
+| `COPYET_DEFAULT_CONDA_ENV_DIR` | `~/.conda/envs` | `<prefix>/envs` | Default target dir for `create` Conda/Mamba envs |
+| `COPYET_DEFAULT_ENV_DIR` | `~/copyet-envs` | `<prefix>/envs` | Default target dir for `create` Python Venv envs |
+| `COPYET_DEFAULT_PYTHON` | `latest` | `latest` | Default Python version spec for new Conda envs |
 | `COPYET_DEFAULT_IMAGE_DIR` | `~/copyet-images` | `<prefix>/images` | Default target dir for `create` pulled `.sif` images |
 | `COPYET_APPTAINER_TMPDIR` | `~/.cache/copyet/tmp` | *(site-configured)* | Override `APPTAINER_TMPDIR` (avoids filling `tmpfs` `/tmp`) |
 | `COPYET_APPTAINER_CACHEDIR` | `~/.cache/copyet/apptainer` | *(site-configured)* | Override `APPTAINER_CACHEDIR` |
@@ -255,10 +262,12 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 ### Provider & "Forgot Creator/Platform" Discovery (`lib/providers/detect.sh`)
 
 1. **Available provider scanning** (supports **Local PATH**, **System/OS**, and **Lmod**):
-   - Conda managers (`conda`, `mamba`, `micromamba`): scan active `PATH`, loaded `LOADEDMODULES`, `module -t avail` (matching `conda|anaconda|miniconda|miniforge|mamba`), and common local roots (`~/miniconda3`, `~/miniforge3`, `~/anaconda3`, `~/mambaforge`, `~/.local/bin/micromamba`).
-   - Python binaries (`python3`): scan active `PATH`, `/usr/bin/python3`, and Lmod Python modules.
+   - Conda managers (`conda`, `mamba`, `micromamba`): scan loaded `LOADEDMODULES`, `module -t avail` (matching `conda|anaconda|miniconda|miniforge|mamba`), active `PATH` (deduplicated against loaded Lmod paths), and common local roots (`~/miniconda3`, `~/miniforge3`, `~/anaconda3`, `~/mambaforge`, `~/.local/bin/micromamba`).
+   - Python binaries (`python3`): scan active `PATH`, `/usr/bin/python3` (plus versioned `/usr/bin/python3.<minor>` deduplicated by `readlink -f`, labeled with detected Python version), and Lmod Python modules.
    - Container runtimes: scan `apptainer` / `singularity` via `PATH` and Lmod (Phase 2 adds `podman` and `docker`).
-2. **Adopting an existing target when creator/platform is forgotten**:
+2. **Bounded unmanaged target discovery (for `pyet create` adopt picker)**:
+   - Shallow, Lustre/NFS-safe scans (never deep recursive `find ~`) reading `~/.conda/environments.txt` (skipping base Conda installation roots), standard 1-level Conda/Venv/container folders, and CWD (`.venv`, `./*/pyvenv.cfg`, `./*.sif`). Cross-checks canonical `readlink -f` paths against existing `.copyet` modules in `COPYET_MODULEPATH` to display only unmanaged targets.
+3. **Adopting an existing target when creator/platform is forgotten**:
    - **Conda env (`<dir>/conda-meta/`)**:
      1. Inspect `<dir>/conda-meta/history` (`# cmd:`) and parent layout (`<conda_root>/envs/<name>`) to infer original manager/root.
      2. Match `<conda_root>` against Lmod modules or local/system installs.
@@ -270,10 +279,11 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
      1. File path: inspect header/magic bytes (`run-singularity` / SIF header or `apptainer sif list`) to identify Apptainer/Singularity.
      2. Phase 2 hook: non-file image ref (`repo:tag`) queries `podman images` / `docker images`.
 
-### Conda & Venv Runtimes (`lib/runtimes/{conda,venv}.sh`)
+### Conda & Venv Runtimes, Swap-Aware Lmod & Conflict Warnings (`lib/runtimes/{conda,venv}.sh`, `lib/core/state.sh`, `lib/commands/load.sh`)
 
-- **Manager-native hooks**: Activate via proper shell hooks (`conda.sh` / `conda shell.bash hook` → `conda activate`, `mamba.sh` → `mamba activate`, `micromamba shell hook --shell bash` → `micromamba activate`)—never deprecated `source activate`.
-- **Atomic failure rollback**: `load.sh` records each applied `[deps]` / `[env]` step in `COPYET_ACTIVE_*` as it goes and rolls back cleanly if runtime activation fails.
+- **Manager-native hooks**: Activate via proper shell hooks (`conda.sh` / `conda shell.bash hook` → `conda activate`, `mamba.sh` → `mamba activate`, `micromamba shell hook --shell bash` → `micromamba activate`)—never deprecated `source activate`. Hook-added `condabin` entries are tracked on `COPYET_ACTIVE_PATH_PREPEND` for clean unload rollback.
+- **Swap-aware Lmod tracking & atomic rollback**: `load.sh` records each applied `[deps]` / `[env]` step in `COPYET_ACTIVE_*` and rolls back cleanly on failure. When loading a module displaces another version of the same Lmod family (e.g. `Anaconda3/2025` → `Anaconda3/2024`), `state.sh` warns transparently and records the displaced module in `COPYET_ACTIVE_LMOD_RESTORE` so `pyet unload` restores it automatically.
+- **Transparent pre-load conflict warnings**: Announces deactivation of prior external venv/Conda environments and warns (without silently unloading unrelated user Lmod modules) when pre-loaded Conda/Python Lmod modules or `PYTHONHOME`/`PYTHONPATH` may conflict with the module being loaded.
 
 ### Apptainer Runtime (`lib/runtimes/apptainer.sh`)
 
@@ -288,13 +298,18 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 - **Scope**: Regular OS users can only manage user modules; `--global` requires write permission on `$COPYET_GLOBAL_MODULES_DIR`.
 - **Rename**:
   - Supports renaming flat `<name>` or versioned `<name>/<version>` modules, promoting flat modules to versioned (`rename foo foo/v1`), and automatically updating any `default` symlink pointing to the renamed version.
-  - Underlying target rename:
-    - **Apptainer `.sif`**: `mv` file + update `env_path` (warn if other modules point to the old path).
-    - **Conda env**: optional `conda rename` with explicit warning (clone + remove; slow and temporarily 2x disk).
-    - **Python Venv**: refuse moving the venv directory (breaks hardcoded shebangs/`VIRTUAL_ENV`); rename only the `.copyet` module.
+  - Type-aware interactive flow & underlying target rename:
+    - **Apptainer `.sif`**: interactive menu offers (1) module name only, (2) `.sif` file only (updates `env_path` atomically), or (3) both (warns if other modules reference the same `.sif`).
+    - **Conda env**: interactive flow keeps the env directory in place and renames the module only; CLI `--rename-target` supports optional `conda rename` with an explicit slow / 2x-disk warning.
+    - **Python Venv**: refuses moving the venv directory (breaks hardcoded shebangs/`VIRTUAL_ENV`) and renames only the `.copyet` module.
 - **Set Default**: Updates `<name>/default -> <version>.copyet` symlink for versioned modules.
-- **Edit**: Interactive field editor (tags, info, deps, env, flags, provider/source) + optional `$EDITOR` mode with post-edit schema validation.
-- **Delete**: Ask separately whether to delete (1) module only, or (2) module + underlying env/image. Scan all user `.copyet` modules before deleting an env/image and warn if shared; remove dangling `default` symlink and empty `<name>/` folder after module deletion.
+- **Edit**: Menu-driven interactive editor (1-click import of newly loaded shell Lmod modules, searchable `module avail` picker, Readline `<TAB>` PATH entries, multi-line `[env]`, container `[flags]`, tags/info, plus `$EDITOR` mode with post-edit schema validation) and CLI flags.
+- **Delete**: Ask separately whether to (1) unregister from `copyet` only, or (2) delete permanently (requires typing literal `yes` after a bold-red Danger Zone summary). Scans all user `.copyet` modules before deleting an env/image, warns if shared or currently active, cleans up dangling `default` symlinks, empty folders, and stale `~/.conda/environments.txt` entries.
+
+### Terminal UI (`lib/core/ui.sh`)
+
+- **72-column prose wrapping**: `__copyet_ui_info`/`ok`/`warn`/`err` wrap prose at 72 columns total (`| ` flush for info; aligned under message text for `[OK]`/`[WARN]`/`[ERR]`), keeping file paths, compact `Label: /path` confirmations, commands, and tabular rows unbroken.
+- **Unified visual affordances**: Shared runtime type color palette (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and numbered choices with `(0) Exit`/`Cancel` across top-level menus, and ANSI-aware bordered splash cards (`__copyet_ui_box`), degrading cleanly under `--no-color`, `NO_COLOR`, or non-TTY pipes.
 
 ### Login-Node Limiter (`lib/core/limiter.sh`)
 
