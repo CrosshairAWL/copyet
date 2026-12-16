@@ -187,8 +187,26 @@ __copyet_detect_conda_providers() {
     return 0
 }
 
+__copyet_detect_python_label() {
+    local prov="$1"
+    local bin_path="$2"
+    local ver_out=""
+
+    ver_out="$("$bin_path" --version 2>&1 | head -n 1 || true)"
+    ver_out="${ver_out%$'\r'}"
+    case "$ver_out" in
+        Python\ [0-9]*)
+            printf '%s (%s — %s) [venv]' "$prov" "$bin_path" "$ver_out"
+            ;;
+        *)
+            printf '%s (%s) [venv]' "$prov" "$bin_path"
+            ;;
+    esac
+}
+
 __copyet_detect_python_providers() {
-    local bin_path="" prov="" lmod_mod=""
+    local bin_path="" prov="" lmod_mod="" lbl="" real_p="" cand="" base=""
+    local -A seen_real=()
 
     __copyet_detect_reset_list
 
@@ -199,13 +217,33 @@ __copyet_detect_python_providers() {
     bin_path="$(type -P python3 2>/dev/null || true)"
     if [ -n "$bin_path" ] && ! __copyet_detect_path_matches_lmod "$bin_path"; then
         prov="$(__copyet_detect_classify_path "$bin_path")"
-        __copyet_detect_add_entry "$prov" "$bin_path" "venv"
+        lbl="$(__copyet_detect_python_label "$prov" "$bin_path")"
+        __copyet_detect_add_entry "$prov" "$bin_path" "venv" "$lbl"
+        real_p="$(readlink -f "$bin_path" 2>/dev/null || printf '%s' "$bin_path")"
+        seen_real["$real_p"]=1
     fi
 
-    # 3. Standard system python3
+    # 3. Standard system python3 + alternate /usr/bin/python3.<minor> (deduplicated by realpath)
     if [ -x "/usr/bin/python3" ]; then
-        __copyet_detect_add_entry "system" "/usr/bin/python3" "venv"
+        real_p="$(readlink -f "/usr/bin/python3" 2>/dev/null || printf '/usr/bin/python3')"
+        if [ -z "${seen_real[$real_p]+x}" ]; then
+            lbl="$(__copyet_detect_python_label "system" "/usr/bin/python3")"
+            __copyet_detect_add_entry "system" "/usr/bin/python3" "venv" "$lbl"
+            seen_real["$real_p"]=1
+        fi
     fi
+
+    for cand in /usr/bin/python3.[0-9]*; do
+        [ -x "$cand" ] && [ ! -d "$cand" ] || continue
+        base="$(basename -- "$cand")"
+        [[ "$base" =~ ^python3\.[0-9]+$ ]] || continue
+        real_p="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+        if [ -z "${seen_real[$real_p]+x}" ]; then
+            lbl="$(__copyet_detect_python_label "system" "$cand")"
+            __copyet_detect_add_entry "system" "$cand" "venv" "$lbl"
+            seen_real["$real_p"]=1
+        fi
+    done
 
     # 4. Register Lmod Python modules
     if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then

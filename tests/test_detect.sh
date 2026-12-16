@@ -82,6 +82,10 @@ chmod +x "$FIX_HOME/.local/bin/micromamba"
 # Mock python3 in MOCK_BIN
 cat > "$MOCK_BIN/python3" <<'EOF'
 #!/usr/bin/env bash
+if [ "${1:-}" = "--version" ]; then
+    printf 'Python 3.11.5\n'
+    exit 0
+fi
 if [ "${1:-}" = "-m" ] && [ "${2:-}" = "venv" ] && [ -n "${3:-}" ]; then
     mkdir -p "$3/bin"
     printf 'home = %s\nversion = 3.11.5\n' "$(dirname -- "$0")" > "$3/pyvenv.cfg"
@@ -193,6 +197,7 @@ test_provider_scanning() {
     assert_contains "$out" "CONDA:lmod (Anaconda3/2025.06-1) [conda]" "scans Lmod Conda modules from module -t avail stderr"
     assert_contains "$out" "CONDA:local (${FIX_HOME}/miniforge3) [mamba]" "scans ~/miniforge3 local mamba root"
     assert_contains "$out" "CONDA:local (${FIX_HOME}/.local/bin/micromamba) [micromamba]" "scans ~/.local/bin/micromamba"
+    assert_contains "$out" "PY:system (${MOCK_BIN}/python3 — Python 3.11.5) [venv]" "displays Python version alongside system/local python3 provider"
     assert_contains "$out" "PY:lmod (Python/3.11.5) [venv]" "scans Lmod Python module"
     assert_contains "$out" "CONT:system (${MOCK_BIN}/apptainer) [apptainer]" "scans PATH apptainer"
     assert_contains "$out" "CONT:lmod (Apptainer/1.4.2) [apptainer]" "scans Lmod Apptainer module"
