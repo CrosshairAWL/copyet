@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M6 tests: envmanage (rename, set-default, edit, delete + symlink & shared-target safety),
+# M6 tests: manage (rename, set-default, edit, delete + symlink & shared-target safety),
 # doctor (system diagnostics, single module, --all audit), and init/completion.bash.
 
 set -euo pipefail
@@ -181,13 +181,13 @@ EOF
 
 # --- 1. set-default & rename (promotion, default update, Venv refuse, Apptainer/Conda target rename) ---
 
-test_envmanage_rename_and_default() {
+test_manage_rename_and_default() {
     local out err
 
     # Promote flat myml -> myml/v1 with --rename-target (Venv MUST refuse moving dir!)
     out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage rename myml myml/v1 --rename-target
+        pyet --no-color manage rename myml myml/v1 --rename-target
     " 2>"$TMP_ROOT/r_venv.err")"
     err="$(cat "$TMP_ROOT/r_venv.err")"
     if [ -f "$USER_MODS/myml/v1.copyet" ] && [ ! -e "$USER_MODS/myml.copyet" ]; then
@@ -205,21 +205,21 @@ test_envmanage_rename_and_default() {
     # Rename versioned default pytorch/2.4 -> pytorch/2.4-cu124 (default symlink must auto-update!)
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage rename pytorch/2.4 pytorch/2.4-cu124 >/dev/null
+        pyet --no-color manage rename pytorch/2.4 pytorch/2.4-cu124 >/dev/null
     "
     assert_eq "$(readlink "$USER_MODS/pytorch/default")" "2.4-cu124.copyet" "rename auto-updates default symlink to new version"
 
     # set-default switches default to pytorch/2.3
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage set-default pytorch/2.3 >/dev/null
+        pyet --no-color manage set-default pytorch/2.3 >/dev/null
     "
     assert_eq "$(readlink "$USER_MODS/pytorch/default")" "2.3.copyet" "set-default flips default symlink to 2.3.copyet"
 
     # Rename reserved subcommand rejected
     local rc=0
     set +e
-    HOME="$FIX_HOME" bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet --no-color envmanage rename myml/v1 list" >/dev/null 2>&1
+    HOME="$FIX_HOME" bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet --no-color manage rename myml/v1 list" >/dev/null 2>&1
     rc=$?
     set -e
     assert_eq "$rc" "2" "rename rejects reserved CLI subcommand name 'list'"
@@ -227,7 +227,7 @@ test_envmanage_rename_and_default() {
     # Apptainer --rename-target moves .sif, updates env_path, AND warns about shared reference bio/blast-alias
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target >/dev/null
+        pyet --no-color manage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target >/dev/null
     " 2>"$TMP_ROOT/r_sif.err"
     assert_contains "$(cat "$TMP_ROOT/r_sif.err")" "also reference" "warns about shared target before renaming .sif"
     if [ -f "$IMGS_DIR/bio_blast-2.15.0.sif" ] && [ ! -e "$SIF_1" ]; then
@@ -240,7 +240,7 @@ test_envmanage_rename_and_default() {
     # Conda --rename-target -y warns and invokes conda rename
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage rename pytorch/2.4-cu124 pytorch/2.4-final --rename-target -y >/dev/null
+        pyet --no-color manage rename pytorch/2.4-cu124 pytorch/2.4-final --rename-target -y >/dev/null
     " 2>"$TMP_ROOT/r_conda.err"
     assert_contains "$(cat "$TMP_ROOT/r_conda.err")" "2x disk" "Conda --rename-target prints explicit slow/2x disk warning"
     if [ -d "$ENVS_DIR/pytorch_2.4-final/conda-meta" ]; then
@@ -253,11 +253,11 @@ test_envmanage_rename_and_default() {
 
 # --- 2. edit (CLI flags + $EDITOR validation safety) ---
 
-test_envmanage_edit() {
+test_manage_edit() {
     # CLI field edits
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage edit myml/v1 \
+        pyet --no-color manage edit myml/v1 \
             --tags 'ml, cpu, updated' \
             --info 'Updated description.' \
             --add-lmod 'CUDA/12.4.0' \
@@ -282,14 +282,14 @@ EOF
     set +e
     HOME="$FIX_HOME" EDITOR="$bad_editor" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage edit myml/v1 --editor
+        pyet --no-color manage edit myml/v1 --editor
     " >/dev/null 2>&1
     rc=$?
     set -e
     assert_eq "$rc" "1" "edit --editor rejects invalid post-edit schema"
     assert_contains "$(cat "$USER_MODS/myml/v1.copyet")" "schema = 1" "rejected edit --editor leaves live module intact"
 
-    # Interactive menu-driven edit via top-level `pyet envmanage` picker:
+    # Interactive menu-driven edit via top-level `pyet manage` picker:
     # Action 1 (edit) -> Enter (defaults to active myml/v1!) ->
     #   2 (Lmod) -> 1 (import newly loaded OpenMPI/5.0.3) -> 0 (back) ->
     #   3 (PATH) -> 1 (prepend) -> /opt/mytools/bin -> blank -> 0 (back) ->
@@ -303,11 +303,11 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n\n2\n1\n0\n3\n1\n/opt/mytools/bin\n\n0\n4\n1\nNEW_K1=val1\nNEW_K2=val2\n\n0\n1\n' | pyet --no-color envmanage
+            printf '1\n\n2\n1\n0\n3\n1\n/opt/mytools/bin\n\n0\n4\n1\nNEW_K1=val1\nNEW_K2=val2\n\n0\n1\n' | pyet --no-color manage
         " 2>&1)"
-    assert_contains "$menu_out" "| pyet envmanage ---" "envmanage displays bordered splash card"
-    assert_contains "$menu_out" "myml/v1" "envmanage picker lists user modules"
-    assert_contains "$menu_out" "(active)" "envmanage picker marks active module"
+    assert_contains "$menu_out" "| pyet manage ---" "manage displays bordered splash card"
+    assert_contains "$menu_out" "myml/v1" "manage picker lists user modules"
+    assert_contains "$menu_out" "(active)" "manage picker marks active module"
     assert_contains "$menu_out" "Detected newly loaded in this shell: OpenMPI/5.0.3" "interactive edit detects newly loaded shell Lmod modules"
     assert_contains "$menu_out" "run 'pyet load myml/v1' to reload" "interactive edit reminds to reload when editing active module"
 
@@ -321,7 +321,7 @@ EOF
     # Interactive discard (0) leaves file unchanged
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        printf '4\n1\nDISCARD_ME=nope\n\n0\n0\n' | pyet --no-color envmanage edit myml/v1 >/dev/null
+        printf '4\n1\nDISCARD_ME=nope\n\n0\n0\n' | pyet --no-color manage edit myml/v1 >/dev/null
     "
     if [[ "$(cat "$USER_MODS/myml/v1.copyet")" != *"DISCARD_ME"* ]]; then
         pass "interactive edit discard (0) leaves module unchanged"
@@ -332,11 +332,11 @@ EOF
 
 # --- 3. delete (module-only, --delete-target, shared warn, dangling default & empty dir cleanup) ---
 
-test_envmanage_delete() {
+test_manage_delete() {
     # Delete myml/v1 module-only -> keeps VENV_1 and removes empty myml/ folder
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage delete myml/v1 --module-only -y >/dev/null
+        pyet --no-color manage delete myml/v1 --module-only -y >/dev/null
     "
     if [ ! -e "$USER_MODS/myml" ]; then
         pass "delete removes empty <name>/ folder"
@@ -352,7 +352,7 @@ test_envmanage_delete() {
     # Delete pytorch/2.3 (which is currently default!) -> dangling default symlink must be cleaned up
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage delete pytorch/2.3 --module-only -y >/dev/null
+        pyet --no-color manage delete pytorch/2.3 --module-only -y >/dev/null
     "
     if [ ! -L "$USER_MODS/pytorch/default" ]; then
         pass "delete removes dangling default symlink"
@@ -363,7 +363,7 @@ test_envmanage_delete() {
     # Delete pytorch/2.4-final --delete-target -y -> removes module, empty pytorch/ dir, AND Conda env
     HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        pyet --no-color envmanage delete pytorch/2.4-final --delete-target -y >/dev/null
+        pyet --no-color manage delete pytorch/2.4-final --delete-target -y >/dev/null
     "
     if [ ! -e "$USER_MODS/pytorch" ]; then
         pass "delete removes empty pytorch/ dir after last version removed"
@@ -471,10 +471,15 @@ test_tab_completion() {
         complete -p pyet
 
         # Complete subcommand at position 1
-        COMP_WORDS=(pyet env)
+        COMP_WORDS=(pyet cr)
         COMP_CWORD=1
         __copyet_complete
-        echo \"POS1=\${COMPREPLY[*]}\"
+        echo \"POS1_CR=\${COMPREPLY[*]}\"
+
+        COMP_WORDS=(pyet man)
+        COMP_CWORD=1
+        __copyet_complete
+        echo \"POS1_MAN=\${COMPREPLY[*]}\"
 
         # Complete module names after 'load'
         COMP_WORDS=(pyet load b)
@@ -488,8 +493,8 @@ test_tab_completion() {
         __copyet_complete
         echo \"TAG=\${COMPREPLY[*]}\"
 
-        # Complete envmanage sub-actions
-        COMP_WORDS=(pyet envmanage s)
+        # Complete manage sub-actions
+        COMP_WORDS=(pyet manage s)
         COMP_CWORD=2
         __copyet_complete
         echo \"EM=\${COMPREPLY[*]}\"
@@ -497,17 +502,18 @@ test_tab_completion() {
 
     assert_contains "$out" "complete -F __copyet_complete copyet" "completion registered for copyet"
     assert_contains "$out" "complete -F __copyet_complete pyet" "completion registered for pyet"
-    assert_contains "$out" "POS1=envcreate envmanage" "completes subcommands under caller set -u"
+    assert_contains "$out" "POS1_CR=create" "completes 'create' subcommand under caller set -u"
+    assert_contains "$out" "POS1_MAN=manage" "completes 'manage' subcommand under caller set -u"
     assert_contains "$out" "bio/blast-2.15.0" "completes versioned module IDs after 'pyet load'"
     assert_contains "$out" "TAG=bio" "completes module tags after 'pyet list --tag'"
-    assert_contains "$out" "EM=set-default" "completes envmanage sub-actions"
+    assert_contains "$out" "EM=set-default" "completes manage sub-actions"
 }
 
 # --- Run All ---
 
-test_envmanage_rename_and_default
-test_envmanage_edit
-test_envmanage_delete
+test_manage_rename_and_default
+test_manage_edit
+test_manage_delete
 test_doctor
 test_tab_completion
 

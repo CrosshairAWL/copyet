@@ -140,7 +140,7 @@ __copyet_mod_validate_segment() {
 }
 
 # Validates <name> or <name>/<version>.
-# Pass check_reserved=1 (for envcreate/envmanage) to reject built-in CLI subcommands.
+# Pass check_reserved=1 (for create/manage) to reject built-in CLI subcommands.
 __copyet_mod_validate_id() {
     local mod_id="$1"
     local check_reserved="${2:-0}"

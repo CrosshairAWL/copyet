@@ -2,8 +2,8 @@
 # Create a new Conda/Venv/Apptainer environment or adopt an existing one and
 # generate a declarative .copyet module file (interactive wizard + CLI flags).
 
-__copyet_envcreate_usage() {
-    __copyet_ui_header "Usage: pyet envcreate [options]"
+__copyet_create_usage() {
+    __copyet_ui_header "Usage: pyet create [options]"
     cat <<'EOF'
 
 Run with no arguments for the interactive wizard, or pass CLI flags:
@@ -35,7 +35,7 @@ Options:
 EOF
 }
 
-__copyet_envcreate_require_detect() {
+__copyet_create_require_detect() {
     local root="${COPYET_ROOT:-}"
     if ! declare -F __copyet_detect_adopt_target >/dev/null 2>&1; then
         if [ ! -r "$root/lib/providers/detect.sh" ]; then
@@ -48,7 +48,7 @@ __copyet_envcreate_require_detect() {
     return 0
 }
 
-__copyet_envcreate_pick_provider_interactive() {
+__copyet_create_pick_provider_interactive() {
     local mod_type="$1"
     local idx=0 choice=""
 
@@ -96,7 +96,7 @@ __copyet_envcreate_pick_provider_interactive() {
     return 0
 }
 
-__copyet_envcreate_default_provider() {
+__copyet_create_default_provider() {
     local mod_type="$1"
     local want_mgr="${2:-}"
     local idx=0
@@ -129,7 +129,7 @@ __copyet_envcreate_default_provider() {
     return 0
 }
 
-__copyet_envcreate_default_target_path() {
+__copyet_create_default_target_path() {
     local mod_type="$1"
     local mod_name="$2"
     local is_global="$3"
@@ -158,7 +158,7 @@ __copyet_envcreate_default_target_path() {
     esac
 }
 
-__copyet_envcreate_set_default_link() {
+__copyet_create_set_default_link() {
     local mod_dir="$1"
     local ver="$2"
     local tmp_link="${mod_dir}/.default.tmp.$$"
@@ -172,7 +172,7 @@ __copyet_envcreate_set_default_link() {
     return 0
 }
 
-__copyet_cmd_envcreate() {
+__copyet_cmd_create() {
     local interactive=0
     local mode="" mod_type="" mod_name="" target_path=""
     local py_ver="" uri=""
@@ -190,7 +190,7 @@ __copyet_cmd_envcreate() {
     local arg=""
 
     __copyet_require_registry || return 1
-    __copyet_envcreate_require_detect || return 1
+    __copyet_create_require_detect || return 1
 
     if [ "$#" -eq 0 ]; then
         interactive=1
@@ -200,7 +200,7 @@ __copyet_cmd_envcreate() {
         arg="$1"
         case "$arg" in
             -h|--help)
-                __copyet_envcreate_usage
+                __copyet_create_usage
                 return 0
                 ;;
             --mode)
@@ -323,7 +323,7 @@ __copyet_cmd_envcreate() {
                 shift
                 ;;
             *)
-                __copyet_ui_err "Unknown option for 'envcreate': $arg (run 'pyet envcreate --help')"
+                __copyet_ui_err "Unknown option for 'create': $arg (run 'pyet create --help')"
                 return 2
                 ;;
         esac
@@ -332,7 +332,7 @@ __copyet_cmd_envcreate() {
     # --- Interactive Wizard (Option A: Domain -> Action) ---
     if [ "$interactive" -eq 1 ]; then
         local domain_sel="" domain="" action_sel=""
-        __copyet_ui_box "pyet envcreate" \
+        __copyet_ui_box "pyet create" \
             "Create a new Python/container env or adopt an" \
             "existing one into a declarative copyet module."
 
@@ -425,18 +425,18 @@ __copyet_cmd_envcreate() {
             printf '\n'
             if [ "$__COPYET_ADOPT_AMBIGUOUS" -eq 1 ]; then
                 __copyet_ui_warn "Original provider missing or ambiguous; choose a working provider below."
-                __copyet_envcreate_pick_provider_interactive "$mod_type" || return 1
+                __copyet_create_pick_provider_interactive "$mod_type" || return 1
                 provider="$__COPYET_EC_PROV"
                 source_ref="$__COPYET_EC_SRC"
                 manager="$__COPYET_EC_MGR"
             elif ! __copyet_ui_confirm "Confirm provider?" "y"; then
-                __copyet_envcreate_pick_provider_interactive "$mod_type" || return 1
+                __copyet_create_pick_provider_interactive "$mod_type" || return 1
                 provider="$__COPYET_EC_PROV"
                 source_ref="$__COPYET_EC_SRC"
                 manager="$__COPYET_EC_MGR"
             fi
         else
-            __copyet_envcreate_pick_provider_interactive "$mod_type" || return 1
+            __copyet_create_pick_provider_interactive "$mod_type" || return 1
             provider="$__COPYET_EC_PROV"
             source_ref="$__COPYET_EC_SRC"
             manager="$__COPYET_EC_MGR"
@@ -557,7 +557,7 @@ __copyet_cmd_envcreate() {
                     chk_ver="${mod_name#*/}"
                     chk_file="${check_root}/${chk_base}/${chk_ver}.copyet"
                     if [ -f "${check_root}/${chk_base}.copyet" ]; then
-                        __copyet_ui_err "Collision: flat module '${chk_base}.copyet' already exists under ${check_root}. Choose a different name or promote it with 'pyet envmanage rename'."
+                        __copyet_ui_err "Collision: flat module '${chk_base}.copyet' already exists under ${check_root}. Choose a different name or promote it with 'pyet manage rename'."
                         continue
                     fi
                     ;;
@@ -584,7 +584,7 @@ __copyet_cmd_envcreate() {
             if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
                 preview_gbase="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
             fi
-            preview_path="$(__copyet_envcreate_default_target_path "$mod_type" "$mod_name" "$is_global" "$preview_gbase")"
+            preview_path="$(__copyet_create_default_target_path "$mod_type" "$mod_name" "$is_global" "$preview_gbase")"
             display_path="$preview_path"
             if [ -n "${HOME:-}" ] && [[ "$display_path" == "${HOME}/"* ]]; then
                 local tilde='~'
@@ -686,7 +686,7 @@ __copyet_cmd_envcreate() {
             base_name="${mod_name%%/*}"
             ver_part="${mod_name#*/}"
             if [ -f "${mod_root}/${base_name}.copyet" ]; then
-                __copyet_ui_err "Collision in ${mod_root}: flat module '${base_name}.copyet' already exists. Run 'pyet envmanage rename ${base_name} ${base_name}/<ver>' first."
+                __copyet_ui_err "Collision in ${mod_root}: flat module '${base_name}.copyet' already exists. Run 'pyet manage rename ${base_name} ${base_name}/<ver>' first."
                 return 1
             fi
             mod_file="${mod_root}/${base_name}/${ver_part}.copyet"
@@ -740,7 +740,7 @@ __copyet_cmd_envcreate() {
 
         # Resolve default provider if not specified via CLI
         if [ -z "$provider" ] || [ -z "$source_ref" ]; then
-            if ! __copyet_envcreate_default_provider "$mod_type" "$manager"; then
+            if ! __copyet_create_default_provider "$mod_type" "$manager"; then
                 __copyet_ui_err "No '${mod_type}' provider detected. Pass --provider and --source explicitly."
                 return 1
             fi
@@ -759,7 +759,7 @@ __copyet_cmd_envcreate() {
 
         # Default target path if --path omitted
         if [ -z "$target_path" ]; then
-            target_path="$(__copyet_envcreate_default_target_path "$mod_type" "$mod_name" "$is_global" "$global_base")"
+            target_path="$(__copyet_create_default_target_path "$mod_type" "$mod_name" "$is_global" "$global_base")"
         else
             target_path="$(__copyet_mod_expand_path "$target_path")"
         fi
@@ -870,7 +870,7 @@ __copyet_cmd_envcreate() {
 
     if [ "$set_default" -eq 1 ]; then
         if [ -n "$ver_part" ]; then
-            if ! __copyet_envcreate_set_default_link "${mod_root}/${base_name}" "$ver_part"; then
+            if ! __copyet_create_set_default_link "${mod_root}/${base_name}" "$ver_part"; then
                 __copyet_ui_warn "Module written, but failed to update default symlink."
             fi
         else
@@ -914,7 +914,7 @@ __copyet_cmd_envcreate() {
         "$act_line" \
         "Deactivate : pyet unload" \
         "Inspect    : pyet info ${mod_name}" \
-        "Customize  : pyet envmanage edit ${mod_name}" \
+        "Customize  : pyet manage edit ${mod_name}" \
         "$note1" \
         "$note2"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # M5 tests: provider scanning, "forgot creator/platform" adoption heuristics,
-# and `pyet envcreate` (create + adopt, CLI flags + interactive wizard, guardrails).
+# and `pyet create` (create + adopt, CLI flags + interactive wizard, guardrails).
 
 set -euo pipefail
 
@@ -257,9 +257,9 @@ test_adoption_heuristics() {
     assert_contains "$out" "PHASE2=Non-file image reference 'nvidia/pytorch:24.08' (Docker/Podman adoption is reserved for Phase 2)" "reports Phase 2 reservation for repo:tag refs"
 }
 
-# --- 3. envcreate CLI (create + adopt + global + guardrails) ---
+# --- 3. create CLI (create + adopt + global + guardrails) ---
 
-test_envcreate_cli() {
+test_create_cli() {
     local out
     out="$(HOME="$FIX_HOME" \
         COPYET_GLOBAL_PREFIX="$GLOBAL_PREFIX" \
@@ -271,88 +271,88 @@ test_envcreate_cli() {
             source '$REPO_ROOT/init/profile.sh'
 
             # 1. Create Conda env + default symlink + --channel / --override-channels
-            pyet --no-color envcreate --mode create --type conda --name pytorch/2.4-cuda12.4 \
+            pyet --no-color create --mode create --type conda --name pytorch/2.4-cuda12.4 \
                 --provider lmod --source Anaconda3/2025.06-1 --manager conda \
                 --python 3.11 --channel conda-forge --override-channels \
                 --lmod CUDA/12.4.0 --tags gpu,cuda12 --info 'PyTorch 2.4 GPU' --set-default
             pyet --no-color info pytorch
 
             # 2. Create Python Venv
-            pyet --no-color envcreate --mode create --type venv --name tools/postproc \
+            pyet --no-color create --mode create --type venv --name tools/postproc \
                 --provider local --source '${MOCK_BIN}/python3'
 
             # 3. Pull Apptainer image into default image dir
-            pyet --no-color envcreate --mode create --type apptainer --name bio/blast-2.15 \
+            pyet --no-color create --mode create --type apptainer --name bio/blast-2.15 \
                 --uri docker://ncbi/blast:2.15.0 --flag '--bind /data:/data'
 
             # 4. Adopt into global category (bio) with --set-default
-            pyet --no-color envcreate --mode adopt --path '$ADOPT_SIF_NOEXT' \
+            pyet --no-color create --mode adopt --path '$ADOPT_SIF_NOEXT' \
                 --name alphafold/2.3.2 --global bio --set-default --tags bio,gpu
 
             # 5. Guardrails: reserved CLI subcommand name rejected
-            pyet --no-color envcreate --mode adopt --path '$ADOPT_VENV_SYS' --name list >/dev/null 2>&1 \
+            pyet --no-color create --mode adopt --path '$ADOPT_VENV_SYS' --name list >/dev/null 2>&1 \
                 && echo 'RES_RC=0' || echo \"RES_RC=\$?\"
 
             # 6. Guardrails: flat + folder collision rejected (pytorch/ exists -> flat pytorch blocked)
-            pyet --no-color envcreate --mode adopt --path '$ADOPT_VENV_SYS' --name pytorch >/dev/null 2>&1 \
+            pyet --no-color create --mode adopt --path '$ADOPT_VENV_SYS' --name pytorch >/dev/null 2>&1 \
                 && echo 'COL_RC=0' || echo \"COL_RC=\$?\"
 
             # 7. Guardrails: overwrite refused without --force
-            pyet --no-color envcreate --mode adopt --path '$ADOPT_VENV_SYS' --name tools/postproc >/dev/null 2>&1 \
+            pyet --no-color create --mode adopt --path '$ADOPT_VENV_SYS' --name tools/postproc >/dev/null 2>&1 \
                 && echo 'OVR_RC=0' || echo \"OVR_RC=\$?\"
         ")"
 
-    assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet" "envcreate created versioned Conda module"
-    assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/pytorch/default")" "2.4-cuda12.4.copyet" "envcreate --set-default created default symlink"
+    assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/pytorch/2.4-cuda12.4.copyet" "create created versioned Conda module"
+    assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/pytorch/default")" "2.4-cuda12.4.copyet" "create --set-default created default symlink"
     if [ -d "${FIX_HOME}/.conda/envs/pytorch_2.4-cuda12.4/conda-meta" ]; then
-        pass "envcreate built Conda env in default COPYET_DEFAULT_CONDA_ENV_DIR (~/.conda/envs)"
+        pass "create built Conda env in default COPYET_DEFAULT_CONDA_ENV_DIR (~/.conda/envs)"
     else
         fail "missing created Conda env in ~/.conda/envs"
     fi
-    assert_contains "$(cat "${FIX_HOME}/.conda/envs/pytorch_2.4-cuda12.4/conda-meta/history")" "--override-channels -c conda-forge" "envcreate forwards --override-channels and --channel to conda create"
+    assert_contains "$(cat "${FIX_HOME}/.conda/envs/pytorch_2.4-cuda12.4/conda-meta/history")" "--override-channels -c conda-forge" "create forwards --override-channels and --channel to conda create"
     assert_contains "$out" "Lmod deps     : CUDA/12.4.0" "generated .copyet parses cleanly in pyet info"
     if [ -f "${FIX_HOME}/copyet-envs/tools_postproc/pyvenv.cfg" ]; then
-        pass "envcreate built Python venv in default dir"
+        pass "create built Python venv in default dir"
     else
         fail "missing created venv"
     fi
     if [ -f "${FIX_HOME}/copyet-images/bio_blast-2.15.sif" ]; then
-        pass "envcreate pulled Apptainer .sif into default image dir"
+        pass "create pulled Apptainer .sif into default image dir"
     else
         fail "missing pulled sif"
     fi
     assert_contains "$(cat "${FIX_HOME}/copyet-images/bio_blast-2.15.sif")" "TMP=${TMP_ROOT}/app_tmp" "Apptainer pull respected COPYET_APPTAINER_TMPDIR guardrail"
     if [ -f "${GLOBAL_PREFIX}/modules/bio/alphafold/2.3.2.copyet" ]; then
-        pass "envcreate --global bio wrote module into global bio category"
+        pass "create --global bio wrote module into global bio category"
     else
         fail "missing global bio module"
     fi
-    assert_eq "$(readlink "${GLOBAL_PREFIX}/modules/bio/alphafold/default")" "2.3.2.copyet" "envcreate --global --set-default created global default symlink"
-    assert_contains "$out" "RES_RC=2" "envcreate rejects reserved CLI subcommand name 'list'"
-    assert_contains "$out" "COL_RC=1" "envcreate rejects flat + versioned folder collision"
-    assert_contains "$out" "OVR_RC=1" "envcreate refuses overwrite without --force"
+    assert_eq "$(readlink "${GLOBAL_PREFIX}/modules/bio/alphafold/default")" "2.3.2.copyet" "create --global --set-default created global default symlink"
+    assert_contains "$out" "RES_RC=2" "create rejects reserved CLI subcommand name 'list'"
+    assert_contains "$out" "COL_RC=1" "create rejects flat + versioned folder collision"
+    assert_contains "$out" "OVR_RC=1" "create refuses overwrite without --force"
 }
 
 # --- 4. Interactive wizard (Option A: domain -> action, conda defaults, ToS recovery) ---
 
-test_envcreate_interactive_wizard() {
+test_create_interactive_wizard() {
     local out
     # Python domain (1) -> Adopt existing Python env (3)
     out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color envcreate
+            printf '1\n3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color create
         ")"
 
-    assert_contains "$out" "| pyet envcreate ---" "wizard displays bordered splash card"
+    assert_contains "$out" "| pyet create ---" "wizard displays bordered splash card"
     assert_contains "$out" "Select environment domain:" "wizard starts with Option A domain selection"
     assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
     assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
     assert_contains "$out" "| Ready to Use ---" "wizard prints Ready to Use activation box"
     assert_contains "$out" "pyet load exp/01" "Ready to Use box displays pyet load command"
-    assert_contains "$out" "pyet envmanage edit exp/01" "Ready to Use box points to envmanage edit for customization"
+    assert_contains "$out" "pyet manage edit exp/01" "Ready to Use box points to manage edit for customization"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
 
     # Python domain (1) -> Create Conda (1) -> provider 1 -> default Python (latest) -> default channel (conda-forge)
@@ -362,7 +362,7 @@ test_envcreate_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nWizard conda env\ny\n' | pyet --no-color envcreate
+            printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nWizard conda env\ny\n' | pyet --no-color create
         " 2>&1)"
     assert_contains "$cout" "Tip: Match Python to the packages you plan to install" "wizard shows Python version compatibility tip"
     assert_contains "$cout" "Existing modules:" "wizard displays existing user modules before Module name prompt"
@@ -382,7 +382,7 @@ test_envcreate_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\n\nn\n1\n' | pyet --no-color envcreate
+            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\n\nn\n1\n' | pyet --no-color create
         " 2>&1)"
     assert_contains "$tout" "Retry with conda-forge" "wizard detects CondaToSNonInteractiveError and offers recovery"
     if [ -d "${FIX_HOME}/.conda/envs/wiztos_1.0/conda-meta" ]; then
@@ -396,8 +396,8 @@ test_envcreate_interactive_wizard() {
 
 test_provider_scanning
 test_adoption_heuristics
-test_envcreate_cli
-test_envcreate_interactive_wizard
+test_create_cli
+test_create_interactive_wizard
 
 printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]

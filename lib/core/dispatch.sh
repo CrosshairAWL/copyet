@@ -90,7 +90,7 @@ __copyet_read_version() {
 __copyet_is_reserved_command() {
     local name="$1"
     case "$name" in
-        help|version|list|info|load|unload|exit|quit|active|act|use|unuse|doctor|ss|envcreate|envmanage)
+        help|version|list|info|load|unload|exit|quit|active|act|use|unuse|doctor|ss|create|manage)
             return 0
             ;;
         *)
@@ -222,11 +222,11 @@ __copyet_dispatch() {
         ss)
             __copyet_run_cmd_file "ss" "__copyet_cmd_ss" "$@" || rc=$?
             ;;
-        envcreate)
-            __copyet_run_cmd_file "envcreate" "__copyet_cmd_envcreate" "$@" || rc=$?
+        create)
+            __copyet_run_cmd_file "create" "__copyet_cmd_create" "$@" || rc=$?
             ;;
-        envmanage)
-            __copyet_run_cmd_file "envmanage" "__copyet_cmd_envmanage" "$@" || rc=$?
+        manage)
+            __copyet_run_cmd_file "manage" "__copyet_cmd_manage" "$@" || rc=$?
             ;;
         *)
             # Implicit load shorthand: `pyet <module>` -> `pyet load <module>`

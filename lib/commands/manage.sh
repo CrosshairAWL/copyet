@@ -2,8 +2,8 @@
 # Manage existing .copyet modules (rename, set-default, edit, delete) with
 # symlink maintenance, shared-target scans, and safe underlying target handling.
 
-__copyet_envmanage_usage() {
-    __copyet_ui_header "Usage: pyet envmanage <action> [args] [options]"
+__copyet_manage_usage() {
+    __copyet_ui_header "Usage: pyet manage <action> [args] [options]"
     cat <<'EOF'
 
 Run with no arguments for the interactive menu, or invoke an action directly:
@@ -36,7 +36,7 @@ Edit Field Flags (non-interactive):
 EOF
 }
 
-__copyet_envmanage_resolve_scope() {
+__copyet_manage_resolve_scope() {
     local is_global="$1"
     local global_cat="$2"
 
@@ -67,7 +67,7 @@ __copyet_envmanage_resolve_scope() {
     return 0
 }
 
-__copyet_envmanage_mod_file() {
+__copyet_manage_mod_file() {
     local root="$1"
     local mod_id="$2"
 
@@ -81,7 +81,7 @@ __copyet_envmanage_mod_file() {
     esac
 }
 
-__copyet_envmanage_set_default_link() {
+__copyet_manage_set_default_link() {
     local mod_dir="$1"
     local ver="$2"
     local tmp_link="${mod_dir}/.default.tmp.$$"
@@ -97,7 +97,7 @@ __copyet_envmanage_set_default_link() {
 
 # Scans all .copyet files under scope_root for references to target_path (excluding exclude_file).
 # Populates __COPYET_EM_SHARED_REFS.
-__copyet_envmanage_find_shared_refs() {
+__copyet_manage_find_shared_refs() {
     local scope_root="$1"
     local target_path="$2"
     local exclude_file="$3"
@@ -134,7 +134,7 @@ __copyet_envmanage_find_shared_refs() {
     return 0
 }
 
-__copyet_envmanage_cleanup_empty_dir() {
+__copyet_manage_cleanup_empty_dir() {
     local mod_dir="$1"
     [ -d "$mod_dir" ] || return 0
 
@@ -155,7 +155,7 @@ __copyet_envmanage_cleanup_empty_dir() {
     fi
 }
 
-__copyet_envmanage_safe_delete_path() {
+__copyet_manage_safe_delete_path() {
     local p="$1"
     local norm="" home_norm=""
 
@@ -181,7 +181,7 @@ __copyet_envmanage_safe_delete_path() {
 
 # Scans scope_root and prompts user to pick a module by number (or name).
 # Populates __COPYET_EM_PICKED_MOD. Set only_versioned=1 to filter to <name>/<ver>.
-__copyet_envmanage_pick_module_interactive() {
+__copyet_manage_pick_module_interactive() {
     local scope_root="$1"
     local only_versioned="${2:-0}"
     local idx=0 id="" f="" mtype="" is_def=0
@@ -233,7 +233,7 @@ __copyet_envmanage_pick_module_interactive() {
         if [ "$only_versioned" -eq 1 ]; then
             __copyet_ui_err "No versioned (<name>/<version>) modules found in ${scope_root}."
         else
-            __copyet_ui_err "No modules found in ${scope_root} (create one with 'pyet envcreate')."
+            __copyet_ui_err "No modules found in ${scope_root} (create one with 'pyet create')."
         fi
         return 1
     fi
@@ -283,7 +283,7 @@ __copyet_envmanage_pick_module_interactive() {
     return 0
 }
 
-__copyet_envmanage_lmod_contains() {
+__copyet_manage_lmod_contains() {
     local needle="$1"
     local m=""
     if [ "${#__COPYET_MOD_DEPS_LMOD[@]}" -gt 0 ]; then
@@ -296,7 +296,7 @@ __copyet_envmanage_lmod_contains() {
 
 # Detects Lmod modules loaded in the caller's shell beyond what copyet loaded
 # and beyond what is already in [deps] lmod / [runtime] source.
-__copyet_envmanage_detect_extra_lmod() {
+__copyet_manage_detect_extra_lmod() {
     local loaded_parts=()
     local m="" line=""
     __COPYET_EM_EXTRA_LMOD=()
@@ -312,7 +312,7 @@ __copyet_envmanage_detect_extra_lmod() {
             continue
         fi
         # Skip already-listed [deps] lmod
-        if __copyet_envmanage_lmod_contains "$m"; then
+        if __copyet_manage_lmod_contains "$m"; then
             continue
         fi
         # Skip Lmod modules already tracked by active copyet load
@@ -328,7 +328,7 @@ __copyet_envmanage_detect_extra_lmod() {
     return 0
 }
 
-__copyet_envmanage_scan_lmod_avail() {
+__copyet_manage_scan_lmod_avail() {
     local filter="${1:-.}"
     local line="" trimmed=""
     local -A seen=()
@@ -356,10 +356,10 @@ __copyet_envmanage_scan_lmod_avail() {
     return 0
 }
 
-__copyet_envmanage_edit_lmod_menu() {
+__copyet_manage_edit_lmod_menu() {
     local sub="" item="" idx=0 m=""
     while true; do
-        __copyet_envmanage_detect_extra_lmod
+        __copyet_manage_detect_extra_lmod
 
         printf '\n'
         __copyet_ui_header "Lmod Dependencies"
@@ -398,7 +398,7 @@ __copyet_envmanage_edit_lmod_menu() {
                     __copyet_ui_warn "No extra Lmod modules detected in current shell (run 'module load <mod>' first, or use option 2/3)."
                 else
                     for m in "${__COPYET_EM_EXTRA_LMOD[@]}"; do
-                        if ! __copyet_envmanage_lmod_contains "$m"; then
+                        if ! __copyet_manage_lmod_contains "$m"; then
                             __COPYET_MOD_DEPS_LMOD+=("$m")
                             __copyet_ui_ok "Added Lmod dependency: ${m}"
                         fi
@@ -412,7 +412,7 @@ __copyet_envmanage_edit_lmod_menu() {
                 IFS= read -r flt || continue
                 flt="$(__copyet_mod_trim "$flt")"
                 [ -n "$flt" ] || flt="."
-                if ! __copyet_envmanage_scan_lmod_avail "$flt"; then
+                if ! __copyet_manage_scan_lmod_avail "$flt"; then
                     __copyet_ui_warn "Lmod 'module' command not available in this shell."
                     continue
                 fi
@@ -440,7 +440,7 @@ __copyet_envmanage_edit_lmod_menu() {
                     for p in "${pick_arr[@]}"; do
                         if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 1 ] && [ "$p" -le "$limit" ]; then
                             m="${__COPYET_EM_AVAIL_LMOD[$((p - 1))]}"
-                            if ! __copyet_envmanage_lmod_contains "$m"; then
+                            if ! __copyet_manage_lmod_contains "$m"; then
                                 __COPYET_MOD_DEPS_LMOD+=("$m")
                                 __copyet_ui_ok "Added Lmod dependency: ${m}"
                             fi
@@ -460,7 +460,7 @@ __copyet_envmanage_edit_lmod_menu() {
                 if [ "${#man_arr[@]}" -gt 0 ]; then
                     for m in "${man_arr[@]}"; do
                         [ -n "$m" ] || continue
-                        if ! __copyet_envmanage_lmod_contains "$m"; then
+                        if ! __copyet_manage_lmod_contains "$m"; then
                             __COPYET_MOD_DEPS_LMOD+=("$m")
                             __copyet_ui_ok "Added Lmod dependency: ${m}"
                         fi
@@ -496,7 +496,7 @@ __copyet_envmanage_edit_lmod_menu() {
     done
 }
 
-__copyet_envmanage_edit_path_menu() {
+__copyet_manage_edit_path_menu() {
     local sub="" idx=0 p_in=""
     while true; do
         printf '\n'
@@ -584,7 +584,7 @@ __copyet_envmanage_edit_path_menu() {
     done
 }
 
-__copyet_envmanage_edit_env_menu() {
+__copyet_manage_edit_env_menu() {
     local sub="" idx=0 kv="" k="" v=""
     while true; do
         printf '\n'
@@ -681,7 +681,7 @@ __copyet_envmanage_edit_env_menu() {
     done
 }
 
-__copyet_envmanage_edit_flags_menu() {
+__copyet_manage_edit_flags_menu() {
     local sub="" idx=0 fl=""
     while true; do
         printf '\n'
@@ -751,7 +751,7 @@ __copyet_envmanage_edit_flags_menu() {
 
 # Interactive menu-driven editor for an already-loaded module struct.
 # Returns 0 to save, 10 to discard without saving.
-__copyet_envmanage_edit_interactive_menu() {
+__copyet_manage_edit_interactive_menu() {
     local scope_root="$1"
     local mod_id="$2"
     local choice="" reply=""
@@ -781,7 +781,7 @@ __copyet_envmanage_edit_interactive_menu() {
         fi
 
         printf '\n'
-        __copyet_ui_box "pyet envmanage edit: ${mod_id}" "${box_lines[@]}"
+        __copyet_ui_box "pyet manage edit: ${mod_id}" "${box_lines[@]}"
 
         printf '\n'
         __copyet_ui_info "Select what to edit:"
@@ -805,10 +805,10 @@ __copyet_envmanage_edit_interactive_menu() {
         case "$choice" in
             1) return 0 ;;
             0) return 10 ;;
-            2) __copyet_envmanage_edit_lmod_menu ;;
-            3) __copyet_envmanage_edit_path_menu ;;
-            4) __copyet_envmanage_edit_env_menu ;;
-            5) __copyet_envmanage_edit_flags_menu ;;
+            2) __copyet_manage_edit_lmod_menu ;;
+            3) __copyet_manage_edit_path_menu ;;
+            4) __copyet_manage_edit_env_menu ;;
+            5) __copyet_manage_edit_flags_menu ;;
             6)
                 printf '\n'
                 __copyet_ui_prompt "Tags [${__COPYET_MOD_TAGS:-<none>}] (Enter to keep, '-' to clear): "
@@ -861,12 +861,12 @@ __copyet_envmanage_edit_interactive_menu() {
 
 # --- Action: set-default ---
 
-__copyet_envmanage_set_default() {
+__copyet_manage_set_default() {
     local scope_root="$1"
     local mod_id="$2"
 
     if [ -z "$mod_id" ]; then
-        __copyet_ui_err "Usage: pyet envmanage set-default <name>/<version>"
+        __copyet_ui_err "Usage: pyet manage set-default <name>/<version>"
         return 2
     fi
 
@@ -892,7 +892,7 @@ __copyet_envmanage_set_default() {
         return 1
     fi
 
-    if ! __copyet_envmanage_set_default_link "${scope_root}/${base}" "$ver"; then
+    if ! __copyet_manage_set_default_link "${scope_root}/${base}" "$ver"; then
         __copyet_ui_err "Failed to update default symlink in ${scope_root}/${base}"
         return 1
     fi
@@ -903,7 +903,7 @@ __copyet_envmanage_set_default() {
 
 # --- Action: rename ---
 
-__copyet_envmanage_rename() {
+__copyet_manage_rename() {
     local scope_root="$1"
     local old_id="$2"
     local new_id="$3"
@@ -911,7 +911,7 @@ __copyet_envmanage_rename() {
     local auto_yes="$5"
 
     if [ -z "$old_id" ] || [ -z "$new_id" ]; then
-        __copyet_ui_err "Usage: pyet envmanage rename <old> <new> [--rename-target]"
+        __copyet_ui_err "Usage: pyet manage rename <old> <new> [--rename-target]"
         return 2
     fi
 
@@ -929,8 +929,8 @@ __copyet_envmanage_rename() {
     fi
 
     local old_file new_file
-    old_file="$(__copyet_envmanage_mod_file "$scope_root" "$old_id")"
-    new_file="$(__copyet_envmanage_mod_file "$scope_root" "$new_id")"
+    old_file="$(__copyet_manage_mod_file "$scope_root" "$old_id")"
+    new_file="$(__copyet_manage_mod_file "$scope_root" "$new_id")"
 
     if [ ! -f "$old_file" ]; then
         __copyet_ui_err "Module not found in ${scope_root}: '${old_id}'"
@@ -1001,7 +1001,7 @@ __copyet_envmanage_rename() {
         local target_dir="" new_slug="${new_id//\//_}"
         target_dir="$(dirname -- "$old_target")"
 
-        __copyet_envmanage_find_shared_refs "$scope_root" "$old_target" "$old_file"
+        __copyet_manage_find_shared_refs "$scope_root" "$old_target" "$old_file"
         if [ "${#__COPYET_EM_SHARED_REFS[@]}" -gt 0 ]; then
             __copyet_ui_warn "Other module(s) also reference '${old_target}': ${__COPYET_EM_SHARED_REFS[*]}"
         fi
@@ -1103,7 +1103,7 @@ __copyet_envmanage_rename() {
         if [ "$was_default" -eq 1 ] && ! { [ "$new_is_ver" -eq 1 ] && [ "$old_base" = "$new_base" ]; }; then
             rm -f "${scope_root}/${old_base}/default"
         fi
-        __copyet_envmanage_cleanup_empty_dir "${scope_root}/${old_base}"
+        __copyet_manage_cleanup_empty_dir "${scope_root}/${old_base}"
     fi
 
     mkdir -p "$(dirname -- "$new_file")" || {
@@ -1119,7 +1119,7 @@ __copyet_envmanage_rename() {
 
     # Preserve default symlink when renaming version within the same module folder
     if [ "$was_default" -eq 1 ] && [ "$new_is_ver" -eq 1 ] && [ "$old_base" = "$new_base" ]; then
-        __copyet_envmanage_set_default_link "${scope_root}/${new_base}" "$new_ver" || true
+        __copyet_manage_set_default_link "${scope_root}/${new_base}" "$new_ver" || true
         __copyet_ui_ok "Updated default symlink: ${new_base}/default -> ${new_ver}.copyet"
     fi
 
@@ -1129,7 +1129,7 @@ __copyet_envmanage_rename() {
 
 # --- Action: edit ---
 
-__copyet_envmanage_edit() {
+__copyet_manage_edit() {
     local scope_root="$1"
     local mod_id="$2"
     local use_editor="$3"
@@ -1140,12 +1140,12 @@ __copyet_envmanage_edit() {
     shift 10
 
     if [ -z "$mod_id" ]; then
-        __copyet_ui_err "Usage: pyet envmanage edit <module> [--editor | field flags]"
+        __copyet_ui_err "Usage: pyet manage edit <module> [--editor | field flags]"
         return 2
     fi
 
     local mod_file
-    mod_file="$(__copyet_envmanage_mod_file "$scope_root" "$mod_id")"
+    mod_file="$(__copyet_manage_mod_file "$scope_root" "$mod_id")"
     if [ ! -f "$mod_file" ]; then
         __copyet_ui_err "Module not found in ${scope_root}: '${mod_id}'"
         return 1
@@ -1277,7 +1277,7 @@ __copyet_envmanage_edit() {
     else
         # Mode 3: Interactive menu-driven field editor
         local edit_rc=0
-        __copyet_envmanage_edit_interactive_menu "$scope_root" "$mod_id" || edit_rc=$?
+        __copyet_manage_edit_interactive_menu "$scope_root" "$mod_id" || edit_rc=$?
         if [ "$edit_rc" -eq 10 ]; then
             __copyet_ui_info "Discarded changes; module unchanged."
             return 0
@@ -1301,7 +1301,7 @@ __copyet_envmanage_edit() {
 
 # --- Action: delete ---
 
-__copyet_envmanage_delete() {
+__copyet_manage_delete() {
     local scope_root="$1"
     local mod_id="$2"
     local delete_target="$3"
@@ -1309,7 +1309,7 @@ __copyet_envmanage_delete() {
     local auto_yes="$5"
 
     if [ -z "$mod_id" ]; then
-        __copyet_ui_err "Usage: pyet envmanage delete <module> [--module-only | --delete-target]"
+        __copyet_ui_err "Usage: pyet manage delete <module> [--module-only | --delete-target]"
         return 2
     fi
     if ! __copyet_mod_validate_id "$mod_id" 0; then
@@ -1318,7 +1318,7 @@ __copyet_envmanage_delete() {
     fi
 
     local mod_file
-    mod_file="$(__copyet_envmanage_mod_file "$scope_root" "$mod_id")"
+    mod_file="$(__copyet_manage_mod_file "$scope_root" "$mod_id")"
     if [ ! -f "$mod_file" ]; then
         __copyet_ui_err "Module not found in ${scope_root}: '${mod_id}'"
         return 1
@@ -1331,7 +1331,7 @@ __copyet_envmanage_delete() {
     fi
 
     if [ -n "$env_path" ]; then
-        __copyet_envmanage_find_shared_refs "$scope_root" "$env_path" "$mod_file"
+        __copyet_manage_find_shared_refs "$scope_root" "$env_path" "$mod_file"
     else
         __COPYET_EM_SHARED_REFS=()
     fi
@@ -1402,12 +1402,12 @@ __copyet_envmanage_delete() {
     # Clean dangling default symlink and empty version folder
     if [[ "$mod_id" == */* ]]; then
         local base="${mod_id%%/*}"
-        __copyet_envmanage_cleanup_empty_dir "${scope_root}/${base}"
+        __copyet_manage_cleanup_empty_dir "${scope_root}/${base}"
     fi
 
     if [ "$remove_target" -eq 1 ] && [ -n "$env_path" ]; then
         if [ -e "$env_path" ]; then
-            if __copyet_envmanage_safe_delete_path "$env_path"; then
+            if __copyet_manage_safe_delete_path "$env_path"; then
                 __copyet_ui_ok "Deleted underlying target: ${env_path}"
             else
                 return 1
@@ -1422,7 +1422,7 @@ __copyet_envmanage_delete() {
 
 # --- Main CLI Parser ---
 
-__copyet_cmd_envmanage() {
+__copyet_cmd_manage() {
     local action=""
     local is_global=0 global_cat=""
     local auto_yes=0
@@ -1450,9 +1450,9 @@ __copyet_cmd_envmanage() {
     # Interactive top-level menu when invoked with no arguments
     if [ "$#" -eq 0 ]; then
         local menu_sel="" m1="" m2=""
-        __copyet_envmanage_resolve_scope 0 "" || return 1
+        __copyet_manage_resolve_scope 0 "" || return 1
 
-        __copyet_ui_box "pyet envmanage" \
+        __copyet_ui_box "pyet manage" \
             "Edit dependencies/PATH/env/flags, set defaults," \
             "rename, or delete your copyet modules."
 
@@ -1468,20 +1468,20 @@ __copyet_cmd_envmanage() {
         menu_sel="$(__copyet_mod_trim "$menu_sel")"
         case "$menu_sel" in
             1|edit)
-                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
                 m1="$__COPYET_EM_PICKED_MOD"
-                __copyet_envmanage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
+                __copyet_manage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
                 return $?
                 ;;
             2|set-default)
-                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || return 1
                 m1="$__COPYET_EM_PICKED_MOD"
                 printf '\n'
-                __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "$m1"
+                __copyet_manage_set_default "$__COPYET_EM_ROOT" "$m1"
                 return $?
                 ;;
             3|rename)
-                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
                 m1="$__COPYET_EM_PICKED_MOD"
                 printf '\n'
                 __copyet_ui_prompt "New module name (e.g., app/2.0): "
@@ -1493,13 +1493,13 @@ __copyet_cmd_envmanage() {
                     rt=1
                 fi
                 printf '\n'
-                __copyet_envmanage_rename "$__COPYET_EM_ROOT" "$m1" "$m2" "$rt" 0
+                __copyet_manage_rename "$__COPYET_EM_ROOT" "$m1" "$m2" "$rt" 0
                 return $?
                 ;;
             4|delete)
-                __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || return 1
                 m1="$__COPYET_EM_PICKED_MOD"
-                __copyet_envmanage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
+                __copyet_manage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
                 return $?
                 ;;
             *)
@@ -1511,7 +1511,7 @@ __copyet_cmd_envmanage() {
 
     case "$1" in
         -h|--help|help)
-            __copyet_envmanage_usage
+            __copyet_manage_usage
             return 0
             ;;
         rename|set-default|edit|delete)
@@ -1519,7 +1519,7 @@ __copyet_cmd_envmanage() {
             shift
             ;;
         *)
-            __copyet_ui_err "Unknown envmanage action: '$1' (expected rename | set-default | edit | delete)"
+            __copyet_ui_err "Unknown manage action: '$1' (expected rename | set-default | edit | delete)"
             return 2
             ;;
     esac
@@ -1528,7 +1528,7 @@ __copyet_cmd_envmanage() {
         arg="$1"
         case "$arg" in
             -h|--help)
-                __copyet_envmanage_usage
+                __copyet_manage_usage
                 return 0
                 ;;
             --global)
@@ -1624,7 +1624,7 @@ __copyet_cmd_envmanage() {
                 shift 2
                 ;;
             -*)
-                __copyet_ui_err "Unknown option for 'envmanage ${action}': $arg"
+                __copyet_ui_err "Unknown option for 'manage ${action}': $arg"
                 return 2
                 ;;
             *)
@@ -1634,21 +1634,21 @@ __copyet_cmd_envmanage() {
         esac
     done
 
-    __copyet_envmanage_resolve_scope "$is_global" "$global_cat" || return $?
+    __copyet_manage_resolve_scope "$is_global" "$global_cat" || return $?
 
-    # If an interactive TTY runs `pyet envmanage <action>` without naming a module,
+    # If an interactive TTY runs `pyet manage <action>` without naming a module,
     # offer the numbered module picker instead of failing with a usage error.
     local target_mod="${pos_args[0]:-}"
     if [ -z "$target_mod" ] && [ -t 0 ]; then
         local need_ver=0
         [ "$action" = "set-default" ] && need_ver=1
-        __copyet_envmanage_pick_module_interactive "$__COPYET_EM_ROOT" "$need_ver" || return 1
+        __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" "$need_ver" || return 1
         target_mod="$__COPYET_EM_PICKED_MOD"
     fi
 
     case "$action" in
         set-default)
-            __copyet_envmanage_set_default "$__COPYET_EM_ROOT" "$target_mod"
+            __copyet_manage_set_default "$__COPYET_EM_ROOT" "$target_mod"
             ;;
         rename)
             local new_mod="${pos_args[1]:-}"
@@ -1658,14 +1658,14 @@ __copyet_cmd_envmanage() {
                 IFS= read -r new_mod || return 1
                 new_mod="$(__copyet_mod_trim "$new_mod")"
             fi
-            __copyet_envmanage_rename "$__COPYET_EM_ROOT" "$target_mod" "$new_mod" "$rename_target" "$auto_yes"
+            __copyet_manage_rename "$__COPYET_EM_ROOT" "$target_mod" "$new_mod" "$rename_target" "$auto_yes"
             ;;
         edit)
-            __copyet_envmanage_edit "$__COPYET_EM_ROOT" "$target_mod" "$use_editor" "$has_cli_edits" \
+            __copyet_manage_edit "$__COPYET_EM_ROOT" "$target_mod" "$use_editor" "$has_cli_edits" \
                 "$set_tags" "$new_tags" "$set_info" "$new_info" "$new_prov" "$new_src"
             ;;
         delete)
-            __copyet_envmanage_delete "$__COPYET_EM_ROOT" "$target_mod" "$delete_target" "$module_only" "$auto_yes"
+            __copyet_manage_delete "$__COPYET_EM_ROOT" "$target_mod" "$delete_target" "$module_only" "$auto_yes"
             ;;
     esac
 }

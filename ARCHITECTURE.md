@@ -64,8 +64,8 @@ copyet/
 │       ├── use.sh                  # Lmod-style `use` / `unuse` for COPYET_MODULEPATH
 │       ├── doctor.sh               # Diagnostics & module validation (`doctor [mod|--all]`)
 │       ├── ss.sh                   # Slurm submit-script scanner (Open OnDemand Job Composer)
-│       ├── envcreate.sh            # Create new env/image OR adopt existing + generate .copyet
-│       └── envmanage.sh            # Rename, edit, delete modules & underlying envs/images
+│       ├── create.sh            # Create new env/image OR adopt existing + generate .copyet
+│       └── manage.sh            # Rename, edit, delete modules & underlying envs/images
 ├── etc/
 │   └── copyet.conf.example         # Documented site/local config template
 ├── share/
@@ -77,7 +77,7 @@ copyet/
 │   ├── test_detect.sh
 │   ├── test_load_unload.sh
 │   ├── test_ss.sh
-│   └── test_envmanage.sh
+│   └── test_manage.sh
 ├── ARCHITECTURE.md
 ├── AGENTS.md
 ├── CHANGELOG.md
@@ -210,8 +210,8 @@ Inside any root in `COPYET_MODULEPATH`, both **Lmod-style versioned folders** an
 - **`pyet load pytorch/2.4-cuda12.4`**: Loads that exact `<name>/<version>.copyet`.
 - **`pyet load pytorch`**: Checks `pytorch/default` symlink first; if absent, selects the highest **numeric-leading** version (`^[0-9]` via `sort -V`), falling back to non-numeric tags (e.g., `dev`, `nightly`) only if no numeric versions exist.
 - **`pyet load quicktest`**: Loads flat `quicktest.copyet`.
-- **No flat + folder collision**: A single module root cannot hold both `<name>.copyet` and `<name>/` simultaneously (`envcreate`/`envmanage` enforces this; use `envmanage rename <name> <name>/<ver>` to promote a flat module).
-- **Safe identifier rules**: `<name>` and `<version>` allow only `[a-zA-Z0-9._+-]`; reject `..`, leading `-`, and the reserved version name `default`. Also reject built-in CLI subcommand names (`help`, `version`, `list`, `info`, `load`, `unload`, `exit`, `quit`, `active`, `act`, `use`, `unuse`, `doctor`, `ss`, `envcreate`, `envmanage`) as top-level `<name>` in `envcreate`/`envmanage` so `pyet <mod>` shorthand never collides (`pyet load <mod>` remains unambiguous for hand-crafted files).
+- **No flat + folder collision**: A single module root cannot hold both `<name>.copyet` and `<name>/` simultaneously (`create`/`manage` enforces this; use `manage rename <name> <name>/<ver>` to promote a flat module).
+- **Safe identifier rules**: `<name>` and `<version>` allow only `[a-zA-Z0-9._+-]`; reject `..`, leading `-`, and the reserved version name `default`. Also reject built-in CLI subcommand names (`help`, `version`, `list`, `info`, `load`, `unload`, `exit`, `quit`, `active`, `act`, `use`, `unuse`, `doctor`, `ss`, `create`, `manage`) as top-level `<name>` in `create`/`manage` so `pyet <mod>` shorthand never collides (`pyet load <mod>` remains unambiguous for hand-crafted files).
 - Category directory names (`core/`, `ai-ml/`, etc.) are root paths in `COPYET_MODULEPATH`, **not** part of the module ID typed by the user.
 
 ### Default Directories (Configurable in `copyet.conf`)
@@ -222,8 +222,8 @@ Inside any root in `COPYET_MODULEPATH`, both **Lmod-style versioned folders** an
 | `COPYET_BYADMIN_MODULES_DIR` | `~/.local/share/copyet/modules-byadmin` | — | Admin-provided user-request modules |
 | `COPYET_GLOBAL_MODULES_DIR` | `<global-prefix>/modules` *(if present)* | `<prefix>/modules` | Parent of global category roots (`core/` default) |
 | `COPYET_DEFAULT_GLOBAL_CATEGORY` | — | `core` | Default category subdir when using `--global` |
-| `COPYET_DEFAULT_ENV_DIR` | `~/copyet-envs` | `<prefix>/envs` | Default target dir for `envcreate` Conda/Venv envs |
-| `COPYET_DEFAULT_IMAGE_DIR` | `~/copyet-images` | `<prefix>/images` | Default target dir for `envcreate` pulled `.sif` images |
+| `COPYET_DEFAULT_ENV_DIR` | `~/copyet-envs` | `<prefix>/envs` | Default target dir for `create` Conda/Venv envs |
+| `COPYET_DEFAULT_IMAGE_DIR` | `~/copyet-images` | `<prefix>/images` | Default target dir for `create` pulled `.sif` images |
 | `COPYET_APPTAINER_TMPDIR` | `~/.cache/copyet/tmp` | *(site-configured)* | Override `APPTAINER_TMPDIR` (avoids filling `tmpfs` `/tmp`) |
 | `COPYET_APPTAINER_CACHEDIR` | `~/.cache/copyet/apptainer` | *(site-configured)* | Override `APPTAINER_CACHEDIR` |
 
@@ -245,8 +245,8 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 | `use <dir>` / `unuse <dir>` | Add or remove a module root directory in `COPYET_MODULEPATH` for the current session (Lmod `module use` / `unuse` equivalent). |
 | `doctor [mod \| --all]` | Check install mode, `VERSION`, `COPYET_MODULEPATH`, detected providers/GPUs, and optionally validate `.copyet` module(s), `env_path`, Lmod deps, and `default` symlinks. |
 | `ss [script]` | Scan a Slurm submit script (auto-detect `#SBATCH` in CWD if omitted) and load its `module`/`ml` and `copyet`/`pyet` lines (Open OnDemand Job Composer workflow). |
-| `envcreate [opts]` | Interactive wizard + CLI flags (`--mode create\|adopt`, `--type`, `--name <name[/ver]>`, `--set-default`, `--global [cat]`) to create a new env/pull image into default or custom dir OR adopt an existing one and generate `.copyet`. |
-| `envmanage [opts]` | Interactive wizard + CLI flags (`rename`, `edit`, `delete`, `set-default`) for `.copyet` modules and (safely) their underlying envs/images. |
+| `create [opts]` | Interactive wizard + CLI flags (`--mode create\|adopt`, `--type`, `--name <name[/ver]>`, `--set-default`, `--global [cat]`) to create a new env/pull image into default or custom dir OR adopt an existing one and generate `.copyet`. |
+| `manage [opts]` | Interactive wizard + CLI flags (`rename`, `edit`, `delete`, `set-default`) for `.copyet` modules and (safely) their underlying envs/images. |
 
 ---
 
@@ -283,7 +283,7 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 - **Non-interactive / Slurm Batch (`! [[ $- == *i* && -t 0 ]]` or `--batch`)**: Exports `COPYET_ACTIVE_CONTAINER_*` state (runtime binary, image path, resolved flags) so `bin/pyet-run` executes `exec apptainer exec <flags> <sif> "$@"` directly (supporting `pyet-run <cmd>`, `srun pyet-run <cmd>`, and `mpirun ... pyet-run <cmd>` with direct Slurm signal delivery and zero wrapper-flag collisions). Reads optional `COPYET_CONTAINER_FLAGS` (quote-aware tokenized without `eval`) and exits non-zero to `stderr` if invoked with no active container module or command.
 - **Stateless node / shared storage guardrails**: Configurable `COPYET_APPTAINER_TMPDIR`, `COPYET_APPTAINER_CACHEDIR`, `COPYET_DEFAULT_ENV_DIR`, and `COPYET_DEFAULT_IMAGE_DIR` in `copyet.conf` to avoid filling RAM-backed `tmpfs` `/tmp` on stateless compute nodes, plus an optional warning when building/pulling on login nodes.
 
-### `envmanage` Safety Rules (`lib/commands/envmanage.sh`)
+### `manage` Safety Rules (`lib/commands/manage.sh`)
 
 - **Scope**: Regular OS users can only manage user modules; `--global` requires write permission on `$COPYET_GLOBAL_MODULES_DIR`.
 - **Rename**:
@@ -313,8 +313,8 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 | **M2 — Module Format & Registry** | `lib/core/{module_io,registry}.sh`, `list`, `info`, `use`/`unuse` (`COPYET_MODULEPATH`), Lmod-style `<name>/<version>` + `default` symlink resolution + shadow warnings + category headers, `tests/test_module_io.sh`, `tests/test_registry.sh`. |
 | **M3 — Load/Unload (Conda & Venv)** | `lib/core/{state,limiter}.sh`, `lib/providers/{conda,python}_provider.sh`, `lib/runtimes/{conda,venv}.sh`, `load`, `unload`, `active`, strict rollback tests (`tests/test_load_unload.sh`). |
 | **M4 — Apptainer & Slurm Scanner** | `lib/providers/container_provider.sh`, `lib/runtimes/apptainer.sh` (GPU auto-detect, trap-safe interactive shim, `--batch`), `bin/pyet-run`, `lib/commands/ss.sh`, `tests/test_ss.sh`. |
-| **M5 — `envcreate` & Auto-Detection** | `lib/providers/detect.sh` (Lmod/system/local scanning + forgotten creator/platform heuristics), `lib/commands/envcreate.sh` (create + adopt; interactive + CLI flags), `tests/test_detect.sh`. |
-| **M6 — `envmanage`, `doctor`, Completion & QA** | `lib/commands/envmanage.sh` (`rename`/`edit`/`delete`/`set-default` + symlink & shared-target safety checks), `lib/commands/doctor.sh`, `init/completion.bash`, `tests/test_envmanage.sh`, full `shellcheck` pass, `README.md`. |
+| **M5 — `create` & Auto-Detection** | `lib/providers/detect.sh` (Lmod/system/local scanning + forgotten creator/platform heuristics), `lib/commands/create.sh` (create + adopt; interactive + CLI flags), `tests/test_detect.sh`. |
+| **M6 — `manage`, `doctor`, Completion & QA** | `lib/commands/manage.sh` (`rename`/`edit`/`delete`/`set-default` + symlink & shared-target safety checks), `lib/commands/doctor.sh`, `init/completion.bash`, `tests/test_manage.sh`, full `shellcheck` pass, `README.md`. |
 
 ### Deferred to Phase 2 (Extension Points Reserved)
 

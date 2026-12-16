@@ -96,7 +96,7 @@ __copyet_complete() {
         prev="${COMP_WORDS[COMP_CWORD - 1]:-}"
     fi
 
-    local commands="help version list info load unload exit quit active act use unuse doctor ss envcreate envmanage"
+    local commands="help version list info load unload exit quit active act use unuse doctor ss create manage"
     local global_opts="-h --help -v --version --color --no-color"
 
     # Find subcommand (skipping leading global flags)
@@ -181,7 +181,7 @@ __copyet_complete() {
                 mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             fi
             ;;
-        envcreate)
+        create)
             case "$prev" in
                 --mode)     mapfile -t COMPREPLY < <(compgen -W "create adopt" -- "$cur") ;;
                 --type)     mapfile -t COMPREPLY < <(compgen -W "conda venv apptainer" -- "$cur") ;;
@@ -193,7 +193,7 @@ __copyet_complete() {
                     ;;
             esac
             ;;
-        envmanage)
+        manage)
             local sub="${COMP_WORDS[cmd_idx + 1]:-}"
             if [ "$COMP_CWORD" -eq $((cmd_idx + 1)) ]; then
                 mapfile -t COMPREPLY < <(compgen -W "rename set-default edit delete -h --help" -- "$cur")

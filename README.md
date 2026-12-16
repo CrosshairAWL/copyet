@@ -87,16 +87,16 @@ pyet use /path/to/team-modules
 pyet unuse /path/to/team-modules
 
 # Create new or adopt existing env/image (interactive wizard or CLI flags)
-pyet envcreate
-pyet envcreate --mode create --type conda --name ml/py311 \
+pyet create
+pyet create --mode create --type conda --name ml/py311 \
   --python 3.11 --channel conda-forge --override-channels --set-default
-pyet envcreate --mode adopt --path ~/old-envs/exp01 --name exp/01
+pyet create --mode adopt --path ~/old-envs/exp01 --name exp/01
 
 # Manage versions, metadata, defaults, and cleanup
-pyet envmanage set-default pytorch/2.4-cuda12.4
-pyet envmanage rename myml myml/v1
-pyet envmanage edit pytorch/2.4-cuda12.4 --editor
-pyet envmanage delete exp/01
+pyet manage set-default pytorch/2.4-cuda12.4
+pyet manage rename myml myml/v1
+pyet manage edit pytorch/2.4-cuda12.4 --editor
+pyet manage delete exp/01
 
 # Diagnostics & Slurm submit-script replay (Open OnDemand Job Composer)
 pyet doctor --all

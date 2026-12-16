@@ -7,8 +7,8 @@
 1. [Install, Upgrade, Rollback & Uninstall](#1-install-upgrade-rollback--uninstall)
 2. [Configuration & Default Directories](#2-configuration--default-directories)
 3. [Discover, Load & Unload Modules](#3-discover-load--unload-modules)
-4. [Create or Adopt Environments (`envcreate`)](#4-create-or-adopt-environments-envcreate)
-5. [Manage Versions, Metadata & Cleanup (`envmanage`)](#5-manage-versions-metadata--cleanup-envmanage)
+4. [Create or Adopt Environments (`create`)](#4-create-or-adopt-environments-create)
+5. [Manage Versions, Metadata & Cleanup (`manage`)](#5-manage-versions-metadata--cleanup-manage)
 6. [Containers, Slurm Batch & Open OnDemand](#6-containers-slurm-batch--open-ondemand)
 7. [Declarative `.copyet` Module Format](#7-declarative-copyet-module-format)
 8. [Diagnostics (`doctor`)](#8-diagnostics-doctor)
@@ -84,7 +84,7 @@ COPYET_LIMITER_ENABLE=1
 COPYET_LIMITER_CORES=4
 COPYET_WARN_LOGIN_BUILD=1
 
-# Default storage for `pyet envcreate` when --path is omitted
+# Default storage for `pyet create` when --path is omitted
 COPYET_DEFAULT_CONDA_ENV_DIR="$HOME/.conda/envs"
 COPYET_DEFAULT_ENV_DIR="$HOME/copyet-envs"
 COPYET_DEFAULT_IMAGE_DIR="$HOME/copyet-images"
@@ -170,16 +170,16 @@ pyet unuse /share/projects/lab-a/copyet-modules
 
 ---
 
-## 4. Create or Adopt Environments (`envcreate`)
+## 4. Create or Adopt Environments (`create`)
 
-Run **`pyet envcreate`** with no arguments for the interactive wizard, or pass CLI flags for scripted and admin workflows.
+Run **`pyet create`** with no arguments for the interactive wizard, or pass CLI flags for scripted and admin workflows.
 
 ### Interactive Wizard Example
 
 ```text
-$ pyet envcreate
+$ pyet create
 
-| copyet envcreate
+| copyet create
 
 | Select environment domain:
 | (1) Python environment (Conda / Mamba / Venv)
@@ -209,65 +209,65 @@ Set as default version for 'exp'? [y/N]: y
 | [OK] Module created: ~/.local/share/copyet/modules/exp/01.copyet
 ```
 
-For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version you enter to match your target packages, e.g., `3.11`/`3.12`), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and offers an explicit **Default (`~/.conda/envs/<slug>`) vs. Custom** storage choice. Attach extra Lmod modules, `PATH` entries, or `[env]` variables afterward via `pyet envmanage edit`.
+For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version you enter to match your target packages, e.g., `3.11`/`3.12`), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and offers an explicit **Default (`~/.conda/envs/<slug>`) vs. Custom** storage choice. Attach extra Lmod modules, `PATH` entries, or `[env]` variables afterward via `pyet manage edit`.
 
 ### Non-Interactive Examples
 
 ```bash
 # Create a new Conda env (uses conda-forge cleanly without Anaconda defaults ToS prompts)
-pyet envcreate --mode create --type conda --name pytorch/2.4-cuda12.4 \
+pyet create --mode create --type conda --name pytorch/2.4-cuda12.4 \
   --python 3.11 --channel conda-forge --override-channels \
   --lmod CUDA/12.4.0 --tags gpu,cuda12 --set-default -y
 
 # Create a Python Venv using an Lmod Python module
-pyet envcreate --mode create --type venv --name tools/postproc \
+pyet create --mode create --type venv --name tools/postproc \
   --provider lmod --source Python/3.11.5 -y
 
 # Pull an Apptainer image into COPYET_DEFAULT_IMAGE_DIR (respects APPTAINER_TMPDIR guardrail)
-pyet envcreate --mode create --type apptainer --name bio/blast-2.15 \
+pyet create --mode create --type apptainer --name bio/blast-2.15 \
   --uri docker://ncbi/blast:2.15.0 -y
 
 # Adopt an existing env/image (auto-detects Conda history, pyvenv.cfg origin, or SIF magic header)
-pyet envcreate --mode adopt --path ~/containers/tensorflow_latest.sif \
+pyet create --mode adopt --path ~/containers/tensorflow_latest.sif \
   --name tf/latest --tags ml,tf --set-default -y
 
 # Admin: adopt into a global category (default category: core)
-pyet envcreate --mode adopt --path /opt/copyet/images/af2.sif \
+pyet create --mode adopt --path /opt/copyet/images/af2.sif \
   --name alphafold/2.3.2 --global bio --set-default -y
 ```
 
 ---
 
-## 5. Manage Versions, Metadata & Cleanup (`envmanage`)
+## 5. Manage Versions, Metadata & Cleanup (`manage`)
 
-Run **`pyet envmanage`** for the interactive menu with a numbered user-module picker (no manual module-name typing required; defaults to the currently active module), or invoke actions directly:
+Run **`pyet manage`** for the interactive menu with a numbered user-module picker (no manual module-name typing required; defaults to the currently active module), or invoke actions directly:
 
-- Interactive **`pyet envmanage edit`** opens a menu-driven editor supporting **1-click import of Lmod modules you loaded on the fly**, searchable `module avail` selection, `<TAB>`-completed `PATH` entries, multi-line `[env]` variables, container `[flags]`, tags/description, and `$EDITOR` validation.
+- Interactive **`pyet manage edit`** opens a menu-driven editor supporting **1-click import of Lmod modules you loaded on the fly**, searchable `module avail` selection, `<TAB>`-completed `PATH` entries, multi-line `[env]` variables, container `[flags]`, tags/description, and `$EDITOR` validation.
 
 ```bash
 # Switch default version (atomically updates <name>/default symlink)
-pyet envmanage set-default pytorch/2.3-cuda12.1
+pyet manage set-default pytorch/2.3-cuda12.1
 
 # Rename/retag a version (auto-updates `default` symlink if it pointed here)
-pyet envmanage rename pytorch/dev pytorch/2.5-rc1
+pyet manage rename pytorch/dev pytorch/2.5-rc1
 
 # Promote a flat module into a versioned folder
-pyet envmanage rename myml myml/v1
+pyet manage rename myml myml/v1
 
 # Rename module AND underlying target:
 #   - Apptainer: moves .sif file and updates env_path
 #   - Conda: warns about slow 2x-disk clone and runs `conda rename`
 #   - Venv: refuses moving directory (prevents broken shebangs) and renames module only
-pyet envmanage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target
+pyet manage rename bio/blast-2.15 bio/blast-2.15.0 --rename-target
 
 # Edit fields via CLI flags, interactive prompt, or $EDITOR (with post-edit schema validation)
-pyet envmanage edit pytorch/2.4-cuda12.4 --tags "gpu,ml" --add-lmod CUDA/12.4.0 --add-env OMP_NUM_THREADS=4
-pyet envmanage edit pytorch/2.4-cuda12.4 --editor
+pyet manage edit pytorch/2.4-cuda12.4 --tags "gpu,ml" --add-lmod CUDA/12.4.0 --add-env OMP_NUM_THREADS=4
+pyet manage edit pytorch/2.4-cuda12.4 --editor
 
 # Delete module (scans for shared targets, asks separately before removing underlying env/image,
 # and cleans up dangling `default` symlinks and empty folders)
-pyet envmanage delete pytorch/2.5-rc1 --module-only
-pyet envmanage delete pytorch/2.5-rc1 --delete-target
+pyet manage delete pytorch/2.5-rc1 --module-only
+pyet manage delete pytorch/2.5-rc1 --delete-target
 ```
 
 ---
@@ -396,15 +396,15 @@ Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 3. **Organize global categories**:
    Create subdirectories under `<prefix>/modules/` (e.g., `core`, `ai-ml`, `bio`) and add an optional single-line `header.txt` in each directory to customize its display title in `pyet list`.
 4. **Anaconda 2025.06+ site tip**:
-   If your EasyBuild/Lmod stack ships `Anaconda3/2025.06+` (`conda-anaconda-tos`), either document `--channel conda-forge --override-channels` for `pyet envcreate` or place a site `.condarc` (`channels: [conda-forge, nodefaults]`, `default_channels: []`) in the Anaconda install root so `conda create` and `conda rename` work non-interactively.
+   If your EasyBuild/Lmod stack ships `Anaconda3/2025.06+` (`conda-anaconda-tos`), either document `--channel conda-forge --override-channels` for `pyet create` or place a site `.condarc` (`channels: [conda-forge, nodefaults]`, `default_channels: []`) in the Anaconda install root so `conda create` and `conda rename` work non-interactively.
 
 ---
 
 ## 10. Troubleshooting & FAQ
 
-- **`CondaToSNonInteractiveError` when running `pyet envcreate --type conda`**:
-  Anaconda 2025.06+ requires accepting Terms of Service for `defaults` (`pkgs/main`, `pkgs/r`). Pass `--channel conda-forge --override-channels` to `pyet envcreate`, or accept the channels once via `conda tos accept`.
-- **Why does `pyet envmanage rename --rename-target` refuse to move a Python `venv` directory?**
+- **`CondaToSNonInteractiveError` when running `pyet create --type conda`**:
+  Anaconda 2025.06+ requires accepting Terms of Service for `defaults` (`pkgs/main`, `pkgs/r`). Pass `--channel conda-forge --override-channels` to `pyet create`, or accept the channels once via `conda tos accept`.
+- **Why does `pyet manage rename --rename-target` refuse to move a Python `venv` directory?**
   Python venvs embed absolute paths in script shebangs and `pyvenv.cfg`; moving the directory breaks them. `copyet` safely renames the `.copyet` module file while keeping the venv path intact.
 - **Interactive terminal, but I want to run a single container command via `pyet-run`**:
   Use `pyet load --batch <container-module>` to arm `pyet-run` without dropping into an interactive container shell.
@@ -424,8 +424,8 @@ Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 | Arm container batch runner in TTY | `pyet load --batch <name[/ver]>` |
 | Show active / unload module | `pyet active` / `pyet unload` (`exit`, `quit`) |
 | Add / remove custom module dir | `pyet use <dir>` / `pyet unuse <dir>` |
-| Create new or adopt existing env/image | `pyet envcreate [flags]` |
-| Rename / set default / edit / delete | `pyet envmanage [rename\|set-default\|edit\|delete]` |
+| Create new or adopt existing env/image | `pyet create [flags]` |
+| Rename / set default / edit / delete | `pyet manage [rename\|set-default\|edit\|delete]` |
 | Diagnostics & module audit | `pyet doctor [mod \| --all]` |
 | Replay modules from Slurm script (OOD) | `pyet ss [script] [--dry-run]` |
 | Run container command in Slurm batch | `pyet-run <cmd> [args...]` |

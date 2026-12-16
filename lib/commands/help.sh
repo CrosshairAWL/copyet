@@ -31,8 +31,8 @@ Commands:
   unuse <dir>               Remove a module root from COPYET_MODULEPATH
   doctor [mod | --all]      Check install health, providers, GPUs, or modules
   ss [script]               Load modules from a Slurm submit script (#SBATCH)
-  envcreate [opts]          Create or adopt an env/image and generate .copyet
-  envmanage [opts]          Rename, edit, set-default, or delete modules
+  create [opts]             Create or adopt an env/image and generate .copyet
+  manage [opts]             Edit, rename, set-default, or delete modules
 
 Batch Container Runner:
   pyet-run <cmd> [args...]  Execute a command inside the active container module

@@ -40,7 +40,7 @@ __copyet_python_provider_prepare() {
     return 0
 }
 
-# Resolves a python3 executable path for a provider + source (used by doctor / envcreate).
+# Resolves a python3 executable path for a provider + source (used by doctor / create).
 __copyet_python_provider_resolve_bin() {
     local provider="$1"
     local source_ref="$2"
