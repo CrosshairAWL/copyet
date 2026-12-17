@@ -461,7 +461,7 @@ __copyet_detect_adopt_venv() {
     if [ -n "$py_home" ]; then
         __COPYET_ADOPT_HINT="Python ${py_ver:-unknown} venv (home = ${py_home})"
 
-        # Check Lmod first (handles shared /share/software/.../Python/3.x/bin paths)
+        # Check Lmod first (handles shared /shared/apps/.../Python/3.x/bin paths)
         if __copyet_detect_match_path_to_lmod "$py_home" '^python3?(/|$)'; then
             __COPYET_ADOPT_PROVIDER="lmod"
             __COPYET_ADOPT_SOURCE="$__COPYET_MATCHED_LMOD"

@@ -20,7 +20,7 @@
 - **CLI commands**: `copyet` (primary) and `pyet` (short alias; identical behavior and tab completion).
 - **Batch container runner**: `pyet-run` (Pure Bash executable in `bin/pyet-run`, added to `PATH` by `init/profile.sh`; works with direct calls, `srun`, `mpirun`, and non-Bash subprocesses).
 - **Env var namespace**: `COPYET_*` for config/runtime; `COPYET_ACTIVE_*` for active-session rollback state.
-- **Coexistence with legacy `ngupyl` (`pyl`)**: Fully isolated paths, commands, and env vars. Deactivating an existing Conda/venv relies only on standard `$CONDA_PREFIX` / `$VIRTUAL_ENV` checks.
+- **Namespace isolation & coexistence**: Fully isolated commands, paths, and `COPYET_*` env vars so `copyet` coexists cleanly alongside Lmod and other environment managers. Deactivating an existing Conda/venv relies only on standard `$CONDA_PREFIX` / `$VIRTUAL_ENV` checks.
 
 ---
 
@@ -105,7 +105,7 @@ Release code is decoupled from config and module storage so upgrades and uninsta
 
 ### Global Installation (Shared NFS / Stateless Nodes Friendly — Non-Root First)
 
-Command: `./bin/copyet-install install --global --prefix /share/software` *(auto-appends `/copyet` → `/share/software/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed)*
+Command: `./bin/copyet-install install --global --prefix /shared/apps` *(auto-appends `/copyet` → `/shared/apps/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed)*
 
 ```text
 <prefix>/
@@ -128,7 +128,7 @@ Command: `./bin/copyet-install install --global --prefix /share/software` *(auto
 └── images/                         # Optional default root for global container images
 ```
 
-- **Non-root / `root_squash` NFS friendly**: Runs as the software maintainer user without `sudo` (writes `<prefix>/etc/profile.d-copyet.sh` first). If `/etc/profile.d` is not writable, prompts to escalate **only** `sudo install -m 644` (interactive TTY) or prints the 1-line handoff command for S-LS / Warewulf (`--profile-d none` skips the system hook).
+- **Non-root / `root_squash` NFS friendly**: Runs as any user with write access to the target prefix without `sudo` (writes `<prefix>/etc/profile.d-copyet.sh` first). If `/etc/profile.d` is not writable, prompts to escalate **only** `sudo install -m 644` (interactive TTY) or prints the 1-line handoff command for root / cluster node image sync (`--profile-d none` skips the system hook).
 - `init/profile.sh` guards on `[ -n "${BASH_VERSION:-}" ] || return 0`, emits zero stdout, prepends `<prefix>/current/bin` to `PATH` (for `pyet-run`), exports `copyet`/`pyet` functions for standard non-login/Slurm shells (no non-standard `#SBATCH` flags required), and registers tab completion only when interactive (`[[ $- == *i* ]]`).
 - Cluster upgrades and rollbacks happen via an atomic `current` symlink flip on shared storage without `root` or rebuilding stateless compute-node images.
 
@@ -337,5 +337,5 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 
 - `lib/runtimes/docker.sh` and `lib/runtimes/podman.sh` (image-store lifecycle, `tag`+`rmi` rename, GPU flags, `pyet-run` support).
 - `uv` Python/venv provider.
-- Optional standalone `import-pyl` converter for legacy `ngupyl` `.sh` modules.
+- Optional standalone import/migration converters for legacy shell-wrapper module files.
 - Enhanced memory/cgroup limiter support.

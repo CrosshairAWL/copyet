@@ -306,9 +306,9 @@ test_installer_global_and_override() {
     "$REPO_ROOT/bin/copyet-install" install --global --prefix "$exact_dir" --exact-prefix --profile-d none >/dev/null
     assert_eq "$(readlink "$exact_dir/current")" "releases/v${CUR_VER}" "--exact-prefix installs verbatim without /copyet suffix"
 
-    # Non-root-first fallback when profile.d dir is not writable (simulates Maint + root_squash NFS)
+    # Non-root-first fallback when profile.d dir is not writable (simulates non-root admin + root_squash NFS)
     local ro_profd_dir="$TMP_ROOT/ro_profile_d"
-    local ro_base="$TMP_ROOT/maint_nfs"
+    local ro_base="$TMP_ROOT/nonroot_nfs"
     mkdir -p "$ro_profd_dir" "$ro_base"
     chmod 555 "$ro_profd_dir"
     local nonroot_out="" nonroot_rc=0
@@ -327,7 +327,7 @@ test_installer_global_and_override() {
     local menu_inst_out=""
     menu_inst_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="" "$REPO_ROOT/bin/copyet-install" menu <<EOF 2>&1
 2
-3
+2
 ${menu_base}
 1
 2
@@ -396,7 +396,7 @@ EOF
 
 test_ui_wrapping() {
     local ui_out="" warn_out="" err_out="" ok_out="" path_out="" raw_out=""
-    local long_path="/share/software/very_long_directory_name/sub_directory/environments/pytorch_2.4_cuda12.4_prod"
+    local long_path="/shared/apps/very_long_directory_name/sub_directory/environments/pytorch_2.4_cuda12.4_prod"
 
     ui_out="$(bash --noprofile --norc -c "
         source '$REPO_ROOT/lib/core/ui.sh'

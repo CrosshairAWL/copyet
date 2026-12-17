@@ -115,7 +115,7 @@ module() {
         -t)
             if [ "\${2:-}" = "avail" ]; then
                 cat >&2 <<'AVAIL'
-/share/software/modules/all:
+/shared/apps/modules/all:
 Anaconda3/2025.06-1
 Python/3.11.5
 Apptainer/1.4.2
@@ -127,10 +127,10 @@ AVAIL
         show)
             case "\${2:-}" in
                 Anaconda3/2025.06-1)
-                    echo 'prepend_path("PATH","/share/software/Anaconda3/2025.06-1/bin")' >&2
+                    echo 'prepend_path("PATH","/shared/apps/Anaconda3/2025.06-1/bin")' >&2
                     ;;
                 Python/3.11.5)
-                    echo 'prepend_path("PATH","/share/software/Python/3.11.5/bin")' >&2
+                    echo 'prepend_path("PATH","/shared/apps/Python/3.11.5/bin")' >&2
                     ;;
             esac
             return 0
@@ -155,7 +155,7 @@ printf '# cmd: %s/miniforge3/bin/mamba create -p %s python=3.11\n' "$FIX_HOME" "
 
 ADOPT_CONDA_LMOD="$TMP_ROOT/old_envs/eb_conda"
 mkdir -p "$ADOPT_CONDA_LMOD/conda-meta"
-printf '# cmd: /share/software/Anaconda3/2025.06-1/bin/conda create -p %s\n' "$ADOPT_CONDA_LMOD" > "$ADOPT_CONDA_LMOD/conda-meta/history"
+printf '# cmd: /shared/apps/Anaconda3/2025.06-1/bin/conda create -p %s\n' "$ADOPT_CONDA_LMOD" > "$ADOPT_CONDA_LMOD/conda-meta/history"
 
 ADOPT_CONDA_MISSING="$TMP_ROOT/old_envs/orphan_conda"
 mkdir -p "$ADOPT_CONDA_MISSING/conda-meta"
@@ -168,7 +168,7 @@ printf '# activate\n' > "$ADOPT_VENV_SYS/bin/activate"
 
 ADOPT_VENV_LMOD="$TMP_ROOT/old_venvs/lmod_v"
 mkdir -p "$ADOPT_VENV_LMOD/bin"
-printf 'home = /share/software/Python/3.11.5/bin\nversion = 3.11.5\n' > "$ADOPT_VENV_LMOD/pyvenv.cfg"
+printf 'home = /shared/apps/Python/3.11.5/bin\nversion = 3.11.5\n' > "$ADOPT_VENV_LMOD/pyvenv.cfg"
 printf '# activate\n' > "$ADOPT_VENV_LMOD/bin/activate"
 
 ADOPT_SIF_NOEXT="$TMP_ROOT/old_images/af2_image"
@@ -203,7 +203,7 @@ test_provider_scanning() {
     assert_contains "$out" "CONT:lmod (Apptainer/1.4.2) [apptainer]" "scans Lmod Apptainer module"
 
     # Loaded Lmod Conda on PATH must NOT be duplicated as a system provider
-    local fake_eb_conda="$TMP_ROOT/share/software/easybuild/Anaconda3/2025.06-1/bin"
+    local fake_eb_conda="$TMP_ROOT/shared/apps/easybuild/Anaconda3/2025.06-1/bin"
     mkdir -p "$fake_eb_conda"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_eb_conda/conda"
     chmod +x "$fake_eb_conda/conda"

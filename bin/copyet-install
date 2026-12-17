@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # copyet-install — Install, stage, activate, update, rollback, or uninstall copyet.
 # Supports local (single OS user) and global (shared NFS / stateless nodes) deployments.
-# Non-root first: writes into user/maintainer-writable prefixes without sudo,
+# Non-root first: writes into user/admin-writable prefixes without sudo,
 # escalating only the local /etc/profile.d shim step when needed and confirmed.
 
 set -euo pipefail
@@ -129,7 +129,7 @@ normalize_prefix() {
 
 # For --global installs without --exact-prefix, automatically appends /copyet
 # when the path does not already end in /copyet (prevents colliding with e.g.
-# /share/software/modules/). Preserves pre-existing direct installs cleanly.
+# /shared/apps/modules/). Preserves pre-existing direct installs cleanly.
 resolve_global_prefix() {
     local raw="$1"
     local exact="${2:-0}"
@@ -170,7 +170,7 @@ ensure_prefix_writable() {
     done
 
     if [ ! -w "$probe" ]; then
-        die "No write permission to '${probe}' (target prefix: '${prefix}'). For a root-owned path, re-run with sudo; for shared root_squash NFS, run as the software maintainer user."
+        die "No write permission to '${probe}' (target prefix: '${prefix}'). For a root-owned path, re-run with sudo; for shared root_squash NFS, run as the directory owner."
     fi
 }
 
@@ -303,9 +303,9 @@ EOF
 # 1. Always saves <prefix>/etc/profile.d-copyet.sh owned by the installer user.
 # 2. If target profile_d is 'none', skips installing a system hook cleanly.
 # 3. If target dir is writable, writes directly without sudo.
-# 4. If target dir is NOT writable (e.g. Maint on root_squash NFS), optionally
-#    offers targeted `sudo install -m 644` (interactive TTY) or prints the exact
-#    1-line handoff command for root / S-LS / Warewulf without failing the install.
+# 4. If target dir is NOT writable (e.g. non-root admin on root_squash NFS),
+#    optionally offers targeted `sudo install -m 644` (interactive TTY) or prints
+#    the exact 1-line handoff command for root / node image sync without failing.
 install_global_hook() {
     local prefix="$1"
     local profile_d="$2"
@@ -321,7 +321,7 @@ install_global_hook() {
 
     if [ "$profile_d" = "$template_hook" ]; then
         ok "Saved global shell hook template: ${template_hook}"
-        info "Activate globally (as root / S-LS): sudo install -m 644 ${template_hook} /etc/profile.d/copyet.sh"
+        info "Activate globally (as root): sudo install -m 644 ${template_hook} /etc/profile.d/copyet.sh"
         info "Test right now (no root): source ${prefix}/current/init/profile.sh"
         return 0
     fi
@@ -346,7 +346,7 @@ install_global_hook() {
         return 0
     fi
 
-    # Non-writable target (e.g. /etc/profile.d as non-root Maint): offer targeted sudo
+    # Non-writable target (e.g. /etc/profile.d as non-root admin): offer targeted sudo
     warn "No write permission to '${profile_dir}'; saved template at: ${template_hook}"
     if [ "$INTERACTIVE_MODE" -eq 1 ] && [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
         printf '\n'
@@ -361,7 +361,7 @@ install_global_hook() {
     fi
 
     printf '\n'
-    info "To activate globally (as root / S-LS, and add to Warewulf overlay/image):"
+    info "To activate globally (as root, and sync to node image/overlay if stateless):"
     info "  sudo install -m 644 ${template_hook} ${profile_d}"
     info "To test right now in this shell (no root needed):"
     info "  source ${prefix}/current/init/profile.sh"
@@ -397,7 +397,7 @@ remove_global_hook() {
             fi
         fi
     fi
-    info "Remove manually as root / S-LS:"
+    info "Remove manually as root:"
     info "  sudo rm -f ${profile_d}"
 }
 
@@ -629,7 +629,7 @@ detect_existing_global_prefix() {
     local cand=""
     local candidates=()
     [ -n "${COPYET_GLOBAL_PREFIX:-}" ] && candidates+=("$COPYET_GLOBAL_PREFIX")
-    candidates+=("/share/software/copyet" "/opt/copyet")
+    candidates+=("/opt/copyet")
 
     for cand in "${candidates[@]}"; do
         [ -n "$cand" ] || continue
@@ -733,7 +733,7 @@ run_interactive_menu() {
     printf '\n'
     info "Select installation scope:"
     info "(1) Local   (single OS user — ~/.local/share/copyet)"
-    info "(2) Global  (shared NFS / system — e.g. /share/software/copyet)"
+    info "(2) Global  (system / shared cluster — e.g. /opt/copyet)"
     info "(0) Exit"
     printf '\n'
     __copyet_ui_prompt "Select scope [0-2]: "
@@ -777,7 +777,7 @@ run_interactive_menu() {
                         ;;
                     2)
                         printf '\n'
-                        __copyet_ui_read custom_p "Global prefix path (e.g. /share/software or /opt/copyet): " 1 || return 0
+                        __copyet_ui_read custom_p "Global prefix path (e.g. /opt/copyet or /shared/apps): " 1 || return 0
                         custom_p="$(trim_str "$custom_p")"
                         if [ -z "$custom_p" ]; then
                             info "Cancelled."
@@ -791,12 +791,11 @@ run_interactive_menu() {
                         ;;
                 esac
             else
-                info "(1) Shared NFS default: /share/software/copyet"
-                info "(2) System default:     /opt/copyet"
-                info "(3) Custom path (auto-appends /copyet if not already at the end)"
+                info "(1) System default: /opt/copyet"
+                info "(2) Custom path (auto-appends /copyet if not already at the end)"
                 info "(0) Exit"
                 printf '\n'
-                __copyet_ui_prompt "Select prefix [0-3]: "
+                __copyet_ui_prompt "Select prefix [0-2]: "
                 IFS= read -r p_sel || { [ -t 1 ] && printf '\n'; return 0; }
                 p_sel="$(trim_str "$p_sel")"
                 case "$p_sel" in
@@ -805,11 +804,10 @@ run_interactive_menu() {
                         [ -t 1 ] && printf '\n'
                         return 0
                         ;;
-                    1) prefix="/share/software/copyet" ;;
-                    2) prefix="/opt/copyet" ;;
-                    3)
+                    1) prefix="/opt/copyet" ;;
+                    2)
                         printf '\n'
-                        __copyet_ui_read custom_p "Global prefix path (e.g. /share/software or /opt/copyet): " 1 || return 0
+                        __copyet_ui_read custom_p "Global prefix path (e.g. /opt/copyet or /shared/apps): " 1 || return 0
                         custom_p="$(trim_str "$custom_p")"
                         if [ -z "$custom_p" ]; then
                             info "Cancelled."
@@ -861,7 +859,7 @@ run_interactive_menu() {
                 printf '\n'
                 info "Global shell hook (profile.d) option:"
                 info "(1) Standard: ${profile_d} (non-root first; prompts sudo if needed)"
-                info "(2) Template only: ${prefix}/etc/profile.d-copyet.sh (for S-LS/Warewulf)"
+                info "(2) Template only: ${prefix}/etc/profile.d-copyet.sh (manual / image sync)"
                 info "(3) Custom profile.d path"
                 info "(4) Skip shell hook (manual source or Lmod module)"
                 info "(0) Cancel"
