@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+Streamlined Option A 2x2 interactive wizard in `pyet create` and automatic POSIX-permission-based interactive Global scope/category menus for `pyet create` and `pyet manage`.
+
+### Added
+- **Interactive Global Scope, Category Picker & Category Management (`lib/core/registry.sh`, `create.sh`, `manage.sh`)**:
+  - Automatically detects POSIX write permissions on `COPYET_GLOBAL_MODULES_DIR` (and per-category subdirectories for delegated domain admins): regular users without global write permission see zero extra prompts, while admins see a **User defined (default) vs. Global** scope picker.
+  - In `pyet create`, global category selection happens right before `Module name` (after choosing/adopting the env or image) with explicit section-vs-software-name guidance and a fixed `(n) + Create new category` key (+ optional `header.txt` title).
+  - In `pyet manage`, global category selection includes a fixed `(m) Manage categories` key to rename category folders, edit/clear `header.txt` display titles, or delete empty categories safely.
+  - Added interactive shortcut invocations: `pyet create --global [category]` and `pyet manage --global [category]`.
+  - Global adopt now warns when adopting a target inside `$HOME` or lacking world-read (`o+r`) permission so other cluster users aren't blocked.
+- **Streamlined `pyet create` Wizard & Interactive Re-Prompts**:
+  - Flattened top-level `pyet create` menu into 4 clear actions: `(1) Create new Python environment`, `(2) Pull new container image`, `(3) Adopt existing Python environment`, and `(4) Adopt existing container image` (with `(1)` prompting Conda vs. Venv).
+  - Replaced raw regex validation errors with specific human-readable reasons (e.g., `no spaces allowed`) and added interactive re-prompt loops on invalid input instead of exiting back to the shell.
+  - Highlighted single-letter menu keys (`(n)`, `(m)`) in bold-cyan (`lib/core/ui.sh`).
+
+### Fixed
+- `lib/providers/detect.sh`: Adopting into **Global** scope now filters already-managed targets against global category roots only, so personal user-defined modules never hide shared envs/images from global adoption.
+- `lib/commands/create.sh`: Default global env/image storage now resolves from `COPYET_GLOBAL_PREFIX` instead of `dirname(COPYET_GLOBAL_MODULES_DIR)` so placing global modules in a custom directory never puts default envs/images alongside module files.
+
 ## [0.4.0] - 2026-12-17
 
 Automatic release hot-reload for open terminals, directory-browse adopt picker, fast NFS adopt scanning, `copyet-setup` lifecycle CLI rename, and global permission fixes.
