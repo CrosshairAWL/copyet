@@ -185,7 +185,7 @@ __copyet_ui_wrap_emit() {
 
 __copyet_ui_info() {
     local msg="$1"
-    if [[ "$msg" =~ ^(\([0-9]+\))([[:space:]].*)$ ]]; then
+    if [[ "$msg" =~ ^(\([0-9]+\)|\([a-zA-Z]\))([[:space:]].*)$ ]]; then
         printf '| %s%s%s%s%s\n' \
             "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" \
             "${BASH_REMATCH[1]}" "${__COPYET_C_RESET:-}" \

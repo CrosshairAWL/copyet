@@ -518,23 +518,26 @@ EOF
         fail "selecting .sif from entered directory did not write module"
     fi
 
-    # Interactive Global scope picker (writable global dir): create new category + header.txt + adopt .sif from folder
+    # Interactive Global wizard (delayed category picker + fixed `(n)` key + human-readable re-prompt):
+    # Note: beta.sif was already adopted as USER-DEFINED above, so Global adopt MUST still list it
+    # (while alpha.sif, already registered globally in bio/, stays hidden)!
     chmod 755 "$shared_glob_mods" "$shared_glob_mods/bio" "$shared_glob_mods/core"
     printf 'Bioinformatics\n' > "$shared_glob_mods/bio/header.txt"
-    printf 'SIF_C\n' > "${shared_sifs}/gamma.sif"
     local glob_wiz_out=""
     glob_wiz_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n3\nai-ml\nAI & Machine Learning\n4\n%s\n1\ny\ngamma/1.0\ngpu, ml\nGlobal SIF via wizard\ny\n' '$shared_sifs' | pyet --no-color create
+            printf '2\n4\n%s\n1\ny\nn\nuhuk uhuk\nai-ml\nAI & Machine Learning\nbeta-global/1.0\ngpu, ml\nGlobal SIF via wizard\ny\n' '$shared_sifs' | pyet --no-color create
         " 2>&1)"
     assert_contains "$glob_wiz_out" "Select module scope:" "writable global dir shows scope picker"
+    assert_contains "$glob_wiz_out" "(1) beta.sif  [apptainer]" "global adopt still lists target that is only registered in user-defined modules"
     assert_contains "$glob_wiz_out" "bio — Bioinformatics" "global category picker shows header.txt title"
-    assert_contains "$glob_wiz_out" "+ Create new category" "writable global parent offers create new category"
-    assert_contains "$glob_wiz_out" "Scope: Global (ai-ml)" "wizard displays active global scope and category"
-    if [ -f "${shared_glob_mods}/ai-ml/gamma/1.0.copyet" ]; then
-        pass "interactive global wizard created module inside new global category"
+    assert_contains "$glob_wiz_out" "(n) + Create new category" "writable global parent offers fixed (n) create new category key"
+    assert_contains "$glob_wiz_out" "no spaces allowed" "invalid category name with space prints specific human-readable reason"
+    assert_contains "$glob_wiz_out" "Category: ai-ml (section only — include software name below)" "module name prompt clarifies category is section only"
+    if [ -f "${shared_glob_mods}/ai-ml/beta-global/1.0.copyet" ]; then
+        pass "interactive global wizard created module inside new global category after re-prompt"
     else
         fail "interactive global wizard failed to write global module"
     fi
@@ -550,7 +553,7 @@ EOF
             source '$REPO_ROOT/init/profile.sh'
             printf '4\n%s\ny\nhomewarn/1.0\ntest\nWarn check\nn\n' '$home_sif' | pyet --no-color create --global ai-ml
         " 2>&1)"
-    if [[ "$short_glob_out" != *"Select module scope:"* ]] && [[ "$short_glob_out" != *"Select global category"* ]]; then
+    if [[ "$short_glob_out" != *"Select module scope:"* ]] && [[ "$short_glob_out" != *"Select global section/category"* ]]; then
         pass "pyet create --global <cat> skips scope and category prompts"
     else
         fail "pyet create --global <cat> unexpectedly showed scope/category prompt"
@@ -562,17 +565,18 @@ EOF
         fail "pyet create --global <cat> did not write module"
     fi
 
-    # Delegated per-category write permission: parent & core read-only, bio writable -> shows ONLY bio (no create new)
+    # Delegated per-category write permission: parent & core read-only, bio writable -> shows ONLY bio (no (n) create new)
     chmod 555 "$shared_glob_mods/core" "$shared_glob_mods/ai-ml" "$shared_glob_mods"
     local deleg_out=""
     deleg_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n0\n' | pyet --no-color create
+            printf '2\n4\n%s\ny\n0\n' '${shared_sifs}/beta.sif' | pyet --no-color create
         " 2>&1)"
     chmod 755 "$shared_glob_mods" "$shared_glob_mods/core" "$shared_glob_mods/ai-ml" "$shared_glob_mods/bio"
     assert_contains "$deleg_out" "bio — Bioinformatics" "delegated category admin sees writable bio category"
-    if [[ "$deleg_out" != *"+ Create new category"* ]] && [[ "$deleg_out" != *"(1) core"* ]]; then
+    if [[ "$deleg_out" != *"(n) + Create new category"* ]] && [[ "$deleg_out" != *"(1) core"* ]]; then
         pass "delegated category admin does not see read-only categories or create-new option"
     else
         fail "delegated category admin saw unexpected options: $deleg_out"

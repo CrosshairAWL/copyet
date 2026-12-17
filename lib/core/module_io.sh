@@ -177,6 +177,87 @@ __copyet_mod_validate_id() {
     return 0
 }
 
+# Returns a concise, human-friendly reason why a category or module name is invalid.
+# Usage: __copyet_mod_invalid_reason <value> <category|module>
+__copyet_mod_invalid_reason() {
+    local val="$1"
+    local kind="${2:-module}"
+
+    if [ -z "$val" ]; then
+        printf 'cannot be empty'
+        return 0
+    fi
+
+    if [[ "$val" =~ [[:space:]] ]]; then
+        if [ "$kind" = "category" ]; then
+            printf 'no spaces allowed (use one word, e.g., ai-ml or bio_tools)'
+        else
+            printf 'no spaces allowed (e.g., myenv or app/1.0)'
+        fi
+        return 0
+    fi
+
+    if [ "$kind" = "category" ]; then
+        case "$val" in
+            */*)
+                printf "cannot contain '/' (enter a single folder name, e.g., ai-ml)"
+                return 0
+                ;;
+            .|..|*..*)
+                printf "cannot contain '..'"
+                return 0
+                ;;
+            -*)
+                printf "cannot start with '-'"
+                return 0
+                ;;
+            *)
+                printf "only letters, numbers, '.', '_', '+', and '-' are allowed (e.g., ai-ml)"
+                return 0
+                ;;
+        esac
+    fi
+
+    # Module ID (<name> or <name>/<version>)
+    case "$val" in
+        */*/*)
+            printf "too many '/' separators (use <name> or <name>/<version>)"
+            return 0
+            ;;
+        /*|*/)
+            printf "cannot start or end with '/' (use <name> or <name>/<version>)"
+            return 0
+            ;;
+    esac
+
+    local name="$val" ver=""
+    if [[ "$val" == */* ]]; then
+        name="${val%%/*}"
+        ver="${val#*/}"
+    fi
+
+    if [ "$name" = "." ] || [ "$name" = ".." ] || [[ "$name" == *".."* ]] \
+        || [ "$ver" = "." ] || [ "$ver" = ".." ] || [[ "$ver" == *".."* ]]; then
+        printf "cannot contain '..'"
+        return 0
+    fi
+    if [ "${name:0:1}" = "-" ] || { [ -n "$ver" ] && [ "${ver:0:1}" = "-" ]; }; then
+        printf "cannot start with '-'"
+        return 0
+    fi
+    if [ -n "$ver" ] && [ "$ver" = "default" ]; then
+        printf "version cannot be 'default' (reserved for default symlink)"
+        return 0
+    fi
+    if declare -F __copyet_is_reserved_command >/dev/null 2>&1 && __copyet_is_reserved_command "$name"; then
+        printf "'%s' is a reserved CLI command name" "$name"
+        return 0
+    fi
+
+    printf "only letters, numbers, '.', '_', '+', '-', and one '/' are allowed"
+    return 0
+}
+
 # --- Module Data State & Parsing ---
 
 __copyet_mod_reset() {

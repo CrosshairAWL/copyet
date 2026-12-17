@@ -348,14 +348,14 @@ __copyet_cmd_create() {
         interactive=1
     fi
 
-    # --- Interactive Wizard (Scope -> Option A 2x2 Action Menu) ---
+    # --- Interactive Wizard (Scope -> Option A 2x2 Menu -> Target -> Category -> Module Name) ---
     if [ "$interactive" -eq 1 ]; then
         local action_sel="" domain="" py_kind="" scope_rc=0
         __copyet_ui_box "pyet create" \
             "Create a new Python/container env or adopt an" \
             "existing one into a declarative copyet module."
 
-        __copyet_registry_pick_scope_interactive 1 "$is_global" "$global_cat" || scope_rc=$?
+        __copyet_registry_pick_scope_only 1 "$is_global" "$global_cat" || scope_rc=$?
         [ "$scope_rc" -eq 10 ] && return 0
         [ "$scope_rc" -eq 0 ] || return "$scope_rc"
         is_global="$__COPYET_PICKED_IS_GLOBAL"
@@ -363,7 +363,11 @@ __copyet_cmd_create() {
 
         printf '\n'
         if [ "$is_global" -eq 1 ]; then
-            __copyet_ui_info "Scope: Global (${global_cat})"
+            if [ -n "$global_cat" ]; then
+                __copyet_ui_info "Scope: Global (${global_cat})"
+            else
+                __copyet_ui_info "Scope: Global (category chosen after selecting env/image)"
+            fi
             printf '\n'
         fi
 
@@ -373,72 +377,81 @@ __copyet_cmd_create() {
         __copyet_ui_info "(3) Adopt existing Python environment into a module"
         __copyet_ui_info "(4) Adopt existing container image into a module"
         __copyet_ui_info "(0) Exit"
-        printf '\n'
-        __copyet_ui_prompt "Select [0-4]: "
-        IFS= read -r action_sel || return 0
-        action_sel="$(__copyet_mod_trim "$action_sel")"
-        case "$action_sel" in
-            0|exit|quit|"")
-                __copyet_ui_info "Exited."
-                return 0
-                ;;
-            1)
-                domain="python"
-                mode="create"
-                printf '\n'
-                __copyet_ui_info "Select Python environment type:"
-                __copyet_ui_info "(1) Conda / Mamba / Micromamba"
-                __copyet_ui_info "(2) Python venv"
-                __copyet_ui_info "(0) Cancel"
-                printf '\n'
-                __copyet_ui_prompt "Select [0-2]: "
-                IFS= read -r py_kind || return 0
-                py_kind="$(__copyet_mod_trim "$py_kind")"
-                case "$py_kind" in
-                    0|cancel|exit|quit|"")
-                        __copyet_ui_info "Cancelled."
-                        return 0
-                        ;;
-                    1|conda|mamba) mod_type="conda" ;;
-                    2|venv)        mod_type="venv" ;;
-                    *)
-                        __copyet_ui_err "Invalid selection: '${py_kind}'"
-                        return 1
-                        ;;
-                esac
-                ;;
-            2)
-                domain="container"
-                mode="create"
-                mod_type="apptainer"
-                ;;
-            3)
-                domain="python"
-                mode="adopt"
-                ;;
-            4)
-                domain="container"
-                mode="adopt"
-                ;;
-            *)
-                __copyet_ui_err "Invalid selection: '${action_sel}'"
-                return 1
-                ;;
-        esac
+        while true; do
+            printf '\n'
+            __copyet_ui_prompt "Select [0-4]: "
+            IFS= read -r action_sel || { __copyet_ui_info "Exited."; return 0; }
+            action_sel="$(__copyet_mod_trim "$action_sel")"
+            case "$action_sel" in
+                0|exit|quit|"")
+                    __copyet_ui_info "Exited."
+                    return 0
+                    ;;
+                1)
+                    domain="python"
+                    mode="create"
+                    printf '\n'
+                    __copyet_ui_info "Select Python environment type:"
+                    __copyet_ui_info "(1) Conda / Mamba / Micromamba"
+                    __copyet_ui_info "(2) Python venv"
+                    __copyet_ui_info "(0) Cancel"
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "Select [0-2]: "
+                        IFS= read -r py_kind || { __copyet_ui_info "Cancelled."; return 0; }
+                        py_kind="$(__copyet_mod_trim "$py_kind")"
+                        case "$py_kind" in
+                            0|cancel|exit|quit|"")
+                                __copyet_ui_info "Cancelled."
+                                return 0
+                                ;;
+                            1|conda|mamba) mod_type="conda"; break ;;
+                            2|venv)        mod_type="venv"; break ;;
+                            *)
+                                __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or 0 to cancel."
+                                ;;
+                        esac
+                    done
+                    break
+                    ;;
+                2)
+                    domain="container"
+                    mode="create"
+                    mod_type="apptainer"
+                    break
+                    ;;
+                3)
+                    domain="python"
+                    mode="adopt"
+                    break
+                    ;;
+                4)
+                    domain="container"
+                    mode="adopt"
+                    break
+                    ;;
+                *)
+                    __copyet_ui_err "Invalid choice '${action_sel}': enter 1-4, or 0 to exit."
+                    ;;
+            esac
+        done
 
         if [ "$mode" = "adopt" ]; then
-            local adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+            local adopt_mod_root=""
             local adopt_global_base=""
-            if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
-                local adopt_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
-                adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${adopt_cat}"
+            if [ "$is_global" -eq 1 ]; then
+                if [ -n "$global_cat" ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+                    adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${global_cat}"
+                fi
                 adopt_global_base="$(__copyet_create_global_storage_base)"
+            else
+                adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
             fi
 
             if [ "$domain" = "python" ]; then
-                __copyet_detect_unmanaged_python "$adopt_mod_root" "$adopt_global_base"
+                __copyet_detect_unmanaged_python "$adopt_mod_root" "$adopt_global_base" "$is_global"
             else
-                __copyet_detect_unmanaged_containers "$adopt_mod_root" "$adopt_global_base"
+                __copyet_detect_unmanaged_containers "$adopt_mod_root" "$adopt_global_base" "$is_global"
             fi
 
             printf '\n'
@@ -512,7 +525,7 @@ __copyet_cmd_create() {
                     if resolved_scan="$(cd -L -- "$scan_dir" 2>/dev/null && pwd -L)"; then
                         scan_dir="$resolved_scan"
                     fi
-                    __copyet_detect_scan_dir_targets "$scan_dir" "$domain" "$adopt_mod_root"
+                    __copyet_detect_scan_dir_targets "$scan_dir" "$domain" "$adopt_mod_root" "$is_global"
 
                     if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
                         local d_disp="$scan_dir"
@@ -542,20 +555,22 @@ __copyet_cmd_create() {
                         __copyet_ui_info "(0) Cancel"
 
                         local dir_sel=""
-                        printf '\n'
-                        __copyet_ui_prompt "Select target [0-${d_limit}]: "
-                        IFS= read -r dir_sel || { __copyet_ui_info "Cancelled."; return 0; }
-                        dir_sel="$(__copyet_mod_trim "$dir_sel")"
-                        case "$dir_sel" in
-                            0|cancel|exit|quit|"")
-                                __copyet_ui_info "Cancelled."
-                                return 0
-                                ;;
-                        esac
-                        if [[ ! "$dir_sel" =~ ^[0-9]+$ ]] || [ "$dir_sel" -lt 1 ] || [ "$dir_sel" -gt "$d_limit" ]; then
-                            __copyet_ui_err "Invalid selection: '${dir_sel}'"
-                            return 1
-                        fi
+                        while true; do
+                            printf '\n'
+                            __copyet_ui_prompt "Select target [0-${d_limit}]: "
+                            IFS= read -r dir_sel || { __copyet_ui_info "Cancelled."; return 0; }
+                            dir_sel="$(__copyet_mod_trim "$dir_sel")"
+                            case "$dir_sel" in
+                                0|cancel|exit|quit|"")
+                                    __copyet_ui_info "Cancelled."
+                                    return 0
+                                    ;;
+                            esac
+                            if [[ "$dir_sel" =~ ^[0-9]+$ ]] && [ "$dir_sel" -ge 1 ] && [ "$dir_sel" -le "$d_limit" ]; then
+                                break
+                            fi
+                            __copyet_ui_err "Invalid choice '${dir_sel}': enter 1-${d_limit}, or 0 to cancel."
+                        done
                         target_path="${__COPYET_UNMANAGED_PATHS[$((dir_sel - 1))]}"
                         if ! __copyet_detect_adopt_target "$target_path"; then
                             __copyet_ui_err "$__COPYET_ADOPT_HINT"
@@ -690,6 +705,15 @@ __copyet_cmd_create() {
             fi
         fi
 
+        # For Global scope without pre-selected category, choose section/category now (right before naming)
+        if [ "$is_global" -eq 1 ] && [ -z "$global_cat" ]; then
+            local cat_rc=0
+            __copyet_registry_pick_global_cat_interactive "create" || cat_rc=$?
+            [ "$cat_rc" -eq 10 ] && return 0
+            [ "$cat_rc" -eq 0 ] || return "$cat_rc"
+            global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+        fi
+
         # Resolve target module root early so we can list existing modules & validate immediately
         local check_root=""
         if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
@@ -697,6 +721,11 @@ __copyet_cmd_create() {
             check_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${check_cat}"
         else
             check_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+        fi
+
+        if [ "$is_global" -eq 1 ]; then
+            printf '\n'
+            __copyet_ui_info "Category: ${global_cat} (section only — include software name below)"
         fi
 
         if [ -d "$check_root" ]; then
@@ -715,7 +744,7 @@ __copyet_cmd_create() {
                     fi
                     ex_cnt=$((ex_cnt + 1))
                 done
-                printf '\n'
+                [ "$is_global" -eq 0 ] && printf '\n'
                 __copyet_ui_info "Existing modules: ${existing_summary}"
             fi
         fi
@@ -732,7 +761,7 @@ __copyet_cmd_create() {
             fi
 
             if ! __copyet_mod_validate_id "$mod_name" 1; then
-                __copyet_ui_err "Invalid or reserved module name: '${mod_name}' (allowed: [a-zA-Z0-9._+-], no '..', leading '-', 'default' version, or CLI subcommands)."
+                __copyet_ui_err "Invalid module name '${mod_name}': $(__copyet_mod_invalid_reason "$mod_name" "module")."
                 continue
             fi
 

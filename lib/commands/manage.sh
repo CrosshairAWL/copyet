@@ -1673,6 +1673,206 @@ __copyet_manage_delete() {
     return 0
 }
 
+# --- Interactive Global Category Management ---
+
+__copyet_manage_pick_writable_cat_from_list() {
+    local prompt_label="${1:-Select category}"
+    local idx=0 lbl="" count="${#__COPYET_WRITABLE_GLOBAL_CATS[@]}" sel=""
+
+    __COPYET_EM_PICKED_CAT=""
+    if [ "$count" -eq 0 ]; then
+        __copyet_ui_err "No writable global categories found under: ${__COPYET_WRITABLE_GLOBAL_DIR}"
+        return 1
+    fi
+
+    printf '\n'
+    __copyet_ui_info "Writable categories (${__COPYET_WRITABLE_GLOBAL_DIR}):"
+    for idx in "${!__COPYET_WRITABLE_GLOBAL_CATS[@]}"; do
+        lbl="${__COPYET_WRITABLE_GLOBAL_CATS[$idx]}"
+        if [ -n "${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}" ]; then
+            lbl="${lbl} — ${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}"
+        fi
+        __copyet_ui_info "($((idx + 1))) ${lbl}"
+    done
+    __copyet_ui_info "(0) Cancel"
+
+    while true; do
+        printf '\n'
+        __copyet_ui_prompt "${prompt_label} [0-${count}]: "
+        IFS= read -r sel || { __copyet_ui_info "Cancelled."; return 10; }
+        sel="$(__copyet_mod_trim "$sel")"
+        case "${sel,,}" in
+            0|cancel|exit|quit|"")
+                __copyet_ui_info "Cancelled."
+                return 10
+                ;;
+        esac
+        if [[ "$sel" =~ ^[0-9]+$ ]] && [ "$sel" -ge 1 ] && [ "$sel" -le "$count" ]; then
+            __COPYET_EM_PICKED_CAT="${__COPYET_WRITABLE_GLOBAL_CATS[$((sel - 1))]}"
+            __COPYET_EM_PICKED_CAT_TITLE="${__COPYET_WRITABLE_GLOBAL_TITLES[$((sel - 1))]}"
+            return 0
+        fi
+        __copyet_ui_err "Invalid choice '${sel}': enter 1-${count}, or 0 to cancel."
+    done
+}
+
+__copyet_manage_categories_interactive() {
+    if ! __copyet_registry_find_writable_global_cats; then
+        __copyet_ui_err "No writable global modules directory found."
+        return 1
+    fi
+
+    local gdir="$__COPYET_WRITABLE_GLOBAL_DIR"
+    local can_parent="$__COPYET_WRITABLE_GLOBAL_PARENT"
+    local c_sel="" pick_rc=0
+
+    printf '\n'
+    __copyet_ui_header "Manage Global Categories (${gdir})"
+    if [ "$can_parent" -eq 1 ]; then
+        __copyet_ui_info "(1) Rename category folder"
+        __copyet_ui_info "(2) Edit category title (header.txt)"
+        __copyet_ui_info "(3) Delete empty category"
+    else
+        __copyet_ui_info "(1) Edit category title (header.txt)"
+    fi
+    __copyet_ui_info "(0) Exit"
+
+    local max_c=3
+    [ "$can_parent" -eq 0 ] && max_c=1
+
+    while true; do
+        printf '\n'
+        __copyet_ui_prompt "Select action [0-${max_c}]: "
+        IFS= read -r c_sel || { __copyet_ui_info "Exited."; return 0; }
+        c_sel="$(__copyet_mod_trim "$c_sel")"
+        case "${c_sel,,}" in
+            0|exit|quit|cancel|"")
+                __copyet_ui_info "Exited."
+                return 0
+                ;;
+            1)
+                if [ "$can_parent" -eq 1 ]; then
+                    # Rename category folder
+                    __copyet_manage_pick_writable_cat_from_list "Select category to rename" || pick_rc=$?
+                    [ "$pick_rc" -eq 10 ] && return 0
+                    [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+                    local old_cat="$__COPYET_EM_PICKED_CAT" new_cat=""
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "New folder name for '${old_cat}' (one word; Enter to cancel): "
+                        IFS= read -r new_cat || { __copyet_ui_info "Cancelled."; return 0; }
+                        new_cat="$(__copyet_mod_trim "$new_cat")"
+                        if [ -z "$new_cat" ]; then
+                            __copyet_ui_info "Cancelled."
+                            return 0
+                        fi
+                        if ! __copyet_mod_validate_segment "$new_cat" 0; then
+                            __copyet_ui_err "Invalid category name '${new_cat}': $(__copyet_mod_invalid_reason "$new_cat" "category")."
+                            continue
+                        fi
+                        if [ "$new_cat" = "$old_cat" ]; then
+                            __copyet_ui_info "Unchanged."
+                            return 0
+                        fi
+                        if [ -e "${gdir}/${new_cat}" ]; then
+                            __copyet_ui_err "Category '${new_cat}' already exists under ${gdir}. Choose another name."
+                            continue
+                        fi
+                        break
+                    done
+                    if ! mv "${gdir}/${old_cat}" "${gdir}/${new_cat}"; then
+                        __copyet_ui_err "Failed renaming '${old_cat}' -> '${new_cat}'."
+                        return 1
+                    fi
+                    if [ -n "${COPYET_MODULEPATH:-}" ]; then
+                        local old_p="${gdir}/${old_cat}" new_p="${gdir}/${new_cat}"
+                        local padded=":${COPYET_MODULEPATH}:"
+                        padded="${padded//":${old_p}:"/":${new_p}:"}"
+                        padded="${padded#:}"
+                        export COPYET_MODULEPATH="${padded%:}"
+                    fi
+                    __copyet_ui_ok "Renamed global category: ${old_cat} -> ${new_cat}"
+                    __copyet_ui_info "Existing modules keep their exact names; other open shells will see the new section on next login (or 'unset COPYET_MODULEPATH')."
+                    return 0
+                else
+                    c_sel="2"
+                fi
+                ;;
+            2|3)
+                if [ "$can_parent" -eq 0 ]; then
+                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1, or 0 to exit."
+                    continue
+                fi
+                ;;
+            *)
+                __copyet_ui_err "Invalid choice '${c_sel}': enter 1-${max_c}, or 0 to exit."
+                continue
+                ;;
+        esac
+
+        if [ "$c_sel" = "2" ]; then
+            __copyet_manage_pick_writable_cat_from_list "Select category to edit title" || pick_rc=$?
+            [ "$pick_rc" -eq 10 ] && return 0
+            [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+            local t_cat="$__COPYET_EM_PICKED_CAT" cur_t="$__COPYET_EM_PICKED_CAT_TITLE" new_t=""
+            printf '\n'
+            __copyet_ui_info "Category     : ${t_cat}"
+            __copyet_ui_info "Current title: ${cur_t:-<default: ${t_cat^^}>}"
+            printf '\n'
+            __copyet_ui_prompt "New display title ('clear' to remove header.txt, Enter to cancel): "
+            IFS= read -r new_t || { __copyet_ui_info "Cancelled."; return 0; }
+            new_t="$(__copyet_mod_trim "$new_t")"
+            if [ -z "$new_t" ]; then
+                __copyet_ui_info "Cancelled."
+                return 0
+            fi
+            if [ "${new_t,,}" = "clear" ] || [ "$new_t" = "-" ]; then
+                rm -f "${gdir}/${t_cat}/header.txt"
+                __copyet_ui_ok "Cleared custom title for '${t_cat}' (now uses default '${t_cat^^}')."
+            else
+                printf '%s\n' "$new_t" > "${gdir}/${t_cat}/header.txt" || {
+                    __copyet_ui_err "Failed writing ${gdir}/${t_cat}/header.txt"
+                    return 1
+                }
+                chmod 644 "${gdir}/${t_cat}/header.txt" 2>/dev/null || true
+                __copyet_ui_ok "Updated title for '${t_cat}': ${new_t}"
+            fi
+            return 0
+        fi
+
+        if [ "$c_sel" = "3" ]; then
+            __copyet_manage_pick_writable_cat_from_list "Select empty category to delete" || pick_rc=$?
+            [ "$pick_rc" -eq 10 ] && return 0
+            [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+            local d_cat="$__COPYET_EM_PICKED_CAT"
+            local d_path="${gdir}/${d_cat}"
+            __copyet_registry_scan_root "$d_path" >/dev/null 2>&1 || true
+            if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
+                __copyet_ui_err "Category '${d_cat}' still contains ${#__COPYET_SCAN_IDS[@]} module(s). Delete or move them first."
+                return 1
+            fi
+            printf '\n'
+            if ! __copyet_ui_confirm "Delete empty category '${d_cat}' (${d_path})?" "n"; then
+                __copyet_ui_info "Cancelled."
+                return 0
+            fi
+            rm -f "${d_path}/header.txt" 2>/dev/null || true
+            if ! rmdir "$d_path" 2>/dev/null; then
+                __copyet_ui_err "Could not remove '${d_path}' (directory is not empty)."
+                return 1
+            fi
+            if [ -n "${COPYET_MODULEPATH:-}" ]; then
+                local padded=":${COPYET_MODULEPATH}:"
+                padded="${padded//":${d_path}:"/:}"
+                padded="${padded#:}"
+                export COPYET_MODULEPATH="${padded%:}"
+            fi
+            __copyet_ui_ok "Deleted empty global category: ${d_cat}"
+            return 0
+        fi
+    done
+}
+
 # --- Main CLI Parser ---
 
 __copyet_cmd_manage() {
@@ -1713,17 +1913,28 @@ __copyet_cmd_manage() {
     fi
 
     if [ "$run_interactive" -eq 1 ]; then
-        local menu_sel="" m1="" scope_rc=0
+        local menu_sel="" m1="" scope_rc=0 cat_rc=0
 
         __copyet_ui_box "pyet manage" \
             "Edit dependencies/PATH/env/flags, set defaults," \
             "rename, or delete copyet modules."
 
-        __copyet_registry_pick_scope_interactive 0 "$is_global" "$global_cat" || scope_rc=$?
+        __copyet_registry_pick_scope_only 0 "$is_global" "$global_cat" || scope_rc=$?
         [ "$scope_rc" -eq 10 ] && return 0
         [ "$scope_rc" -eq 0 ] || return "$scope_rc"
         is_global="$__COPYET_PICKED_IS_GLOBAL"
         global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+
+        if [ "$is_global" -eq 1 ] && [ -z "$global_cat" ]; then
+            __copyet_registry_pick_global_cat_interactive "manage" || cat_rc=$?
+            [ "$cat_rc" -eq 10 ] && return 0
+            if [ "$cat_rc" -eq 20 ]; then
+                __copyet_manage_categories_interactive
+                return $?
+            fi
+            [ "$cat_rc" -eq 0 ] || return "$cat_rc"
+            global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+        fi
 
         __copyet_manage_resolve_scope "$is_global" "$global_cat" || return 1
 
@@ -1739,54 +1950,55 @@ __copyet_cmd_manage() {
         __copyet_ui_info "(3) rename       Rename/promote a module (and optionally its target)"
         __copyet_ui_info "(4) delete       Delete a module (and optionally its target)"
         __copyet_ui_info "(0) exit         Exit manage menu"
-        printf '\n'
-        __copyet_ui_prompt "Select action [0-4]: "
-        IFS= read -r menu_sel || return 0
-        menu_sel="$(__copyet_mod_trim "$menu_sel")"
         local pick_rc=0
-        case "$menu_sel" in
-            0|exit|quit|"")
-                __copyet_ui_info "Exited."
-                return 0
-                ;;
-            1|edit)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
-                [ "$pick_rc" -eq 10 ] && return 0
-                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
-                m1="$__COPYET_EM_PICKED_MOD"
-                __copyet_manage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
-                return $?
-                ;;
-            2|set-default)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 "$is_global" || pick_rc=$?
-                [ "$pick_rc" -eq 10 ] && return 0
-                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
-                m1="$__COPYET_EM_PICKED_MOD"
-                printf '\n'
-                __copyet_manage_set_default "$__COPYET_EM_ROOT" "$m1"
-                return $?
-                ;;
-            3|rename)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
-                [ "$pick_rc" -eq 10 ] && return 0
-                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
-                m1="$__COPYET_EM_PICKED_MOD"
-                __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$m1"
-                return $?
-                ;;
-            4|delete)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
-                [ "$pick_rc" -eq 10 ] && return 0
-                [ "$pick_rc" -eq 0 ] || return "$pick_rc"
-                m1="$__COPYET_EM_PICKED_MOD"
-                __copyet_manage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
-                return $?
-                ;;
-            *)
-                __copyet_ui_err "Invalid action selection: '${menu_sel}'"
-                return 1
-                ;;
-        esac
+        while true; do
+            printf '\n'
+            __copyet_ui_prompt "Select action [0-4]: "
+            IFS= read -r menu_sel || { __copyet_ui_info "Exited."; return 0; }
+            menu_sel="$(__copyet_mod_trim "$menu_sel")"
+            case "$menu_sel" in
+                0|exit|quit|"")
+                    __copyet_ui_info "Exited."
+                    return 0
+                    ;;
+                1|edit)
+                    __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
+                    [ "$pick_rc" -eq 10 ] && return 0
+                    [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+                    m1="$__COPYET_EM_PICKED_MOD"
+                    __copyet_manage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
+                    return $?
+                    ;;
+                2|set-default)
+                    __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 "$is_global" || pick_rc=$?
+                    [ "$pick_rc" -eq 10 ] && return 0
+                    [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+                    m1="$__COPYET_EM_PICKED_MOD"
+                    printf '\n'
+                    __copyet_manage_set_default "$__COPYET_EM_ROOT" "$m1"
+                    return $?
+                    ;;
+                3|rename)
+                    __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
+                    [ "$pick_rc" -eq 10 ] && return 0
+                    [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+                    m1="$__COPYET_EM_PICKED_MOD"
+                    __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$m1"
+                    return $?
+                    ;;
+                4|delete)
+                    __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
+                    [ "$pick_rc" -eq 10 ] && return 0
+                    [ "$pick_rc" -eq 0 ] || return "$pick_rc"
+                    m1="$__COPYET_EM_PICKED_MOD"
+                    __copyet_manage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
+                    return $?
+                    ;;
+                *)
+                    __copyet_ui_err "Invalid choice '${menu_sel}': enter 1-4, or 0 to exit."
+                    ;;
+            esac
+        done
     fi
 
     case "$1" in

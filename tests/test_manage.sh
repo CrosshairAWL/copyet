@@ -611,12 +611,56 @@ EOF
         source '$REPO_ROOT/init/profile.sh'
         printf '0\n' | pyet --no-color manage --global ai-ml
     " 2>&1)"
-    if [[ "$gm_short" != *"Select module scope:"* ]] && [[ "$gm_short" != *"Select global category"* ]]; then
+    if [[ "$gm_short" != *"Select module scope:"* ]] && [[ "$gm_short" != *"Select global section/category"* ]]; then
         pass "pyet manage --global <cat> skips scope and category prompts"
     else
         fail "pyet manage --global <cat> unexpectedly showed scope/category prompt"
     fi
     assert_contains "$gm_short" "Scope: Global (ai-ml)" "pyet manage --global <cat> displays global scope banner"
+
+    # Fixed `(m)` Manage categories: rename category (with space re-prompt), edit title, delete empty & refuse non-empty
+    mkdir -p "$gmods/emptycat"
+    local gm_ren=""
+    gm_ren="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf 'm\n1\n3\nbad name\nrenamedcat\n' | pyet --no-color manage --global
+    " 2>&1)"
+    assert_contains "$gm_ren" "(m) Manage categories" "manage global category picker offers fixed (m) key"
+    assert_contains "$gm_ren" "no spaces allowed" "category rename explains space rule and re-prompts"
+    if [ -d "$gmods/renamedcat" ] && [ ! -e "$gmods/emptycat" ]; then
+        pass "manage categories renamed emptycat -> renamedcat"
+    else
+        fail "manage categories rename failed: $gm_ren"
+    fi
+
+    local gm_title=""
+    gm_title="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf 'm\n2\n2\nDeep Learning & AI\n' | pyet --no-color manage --global
+    " 2>&1)"
+    assert_eq "$(cat "$gmods/ai-ml/header.txt")" "Deep Learning & AI" "manage categories updated header.txt title"
+
+    local gm_nonempty="" gm_ne_rc=0
+    set +e
+    gm_nonempty="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf 'm\n3\n2\n' | pyet --no-color manage --global
+    " 2>&1)"
+    gm_ne_rc=$?
+    set -e
+    assert_eq "$gm_ne_rc" "1" "manage categories refuses deleting non-empty category"
+    assert_contains "$gm_nonempty" "still contains" "non-empty category delete prints clear warning"
+
+    local gm_del=""
+    gm_del="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf 'm\n3\n3\ny\n' | pyet --no-color manage --global
+    " 2>&1)"
+    if [ ! -e "$gmods/renamedcat" ]; then
+        pass "manage categories deleted empty category cleanly"
+    else
+        fail "manage categories failed deleting empty category: $gm_del"
+    fi
 
     # Read-only global dir hides scope prompt in bare `pyet manage`
     chmod 555 "$gmods/core" "$gmods/ai-ml" "$gmods"

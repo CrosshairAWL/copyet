@@ -647,15 +647,28 @@ __copyet_detect_canon_path() {
 
 __copyet_detect_collect_managed_paths() {
     local extra_root="${1:-}"
+    local global_only="${2:-0}"
     local roots=() all_files=()
-    local r="" existing="" raw_line="" ep="" c=""
+    local r="" sub="" existing="" raw_line="" ep="" c=""
     local home_val="${HOME:-}"
     local root_seen=0
 
     unset __COPYET_MANAGED_SET
     declare -gA __COPYET_MANAGED_SET=()
 
-    if declare -F __copyet_registry_get_roots >/dev/null 2>&1; then
+    if [ "$global_only" -eq 1 ]; then
+        # Global adopt: filter only against global category roots (never private user modules)
+        local gdir="${__COPYET_CFG_GLOBAL_MODULES_DIR:-}"
+        if [ -n "$gdir" ] && [ -d "$gdir" ]; then
+            while IFS= read -r sub; do
+                [ -n "$sub" ] || continue
+                case "${sub##*/}" in
+                    .*) continue ;;
+                esac
+                roots+=("$sub")
+            done < <(find "$gdir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)
+        fi
+    elif declare -F __copyet_registry_get_roots >/dev/null 2>&1; then
         __copyet_registry_get_roots
         if [ "${#__COPYET_REG_ROOTS[@]}" -gt 0 ]; then
             roots=("${__COPYET_REG_ROOTS[@]}")
@@ -770,6 +783,7 @@ __copyet_detect_add_unmanaged() {
 __copyet_detect_unmanaged_python() {
     local extra_mod_root="${1:-}"
     local global_base="${2:-}"
+    local global_only="${3:-0}"
     local home_val="${HOME:-}"
     local base="" d="" line="" trimmed=""
 
@@ -779,7 +793,7 @@ __copyet_detect_unmanaged_python() {
     unset __COPYET_UNMANAGED_SEEN
     declare -gA __COPYET_UNMANAGED_SEEN=()
 
-    __copyet_detect_collect_managed_paths "$extra_mod_root"
+    __copyet_detect_collect_managed_paths "$extra_mod_root" "$global_only"
 
     # 1. Conda environments registered in ~/.conda/environments.txt (fast file read)
     if [ -n "$home_val" ] && [ -r "${home_val}/.conda/environments.txt" ]; then
@@ -870,6 +884,7 @@ __copyet_detect_unmanaged_python() {
 __copyet_detect_unmanaged_containers() {
     local extra_mod_root="${1:-}"
     local global_base="${2:-}"
+    local global_only="${3:-0}"
     local home_val="${HOME:-}"
     local base="" f="" d="" cwd_path=""
 
@@ -879,7 +894,7 @@ __copyet_detect_unmanaged_containers() {
     unset __COPYET_UNMANAGED_SEEN
     declare -gA __COPYET_UNMANAGED_SEEN=()
 
-    __copyet_detect_collect_managed_paths "$extra_mod_root"
+    __copyet_detect_collect_managed_paths "$extra_mod_root" "$global_only"
 
     cwd_path="$(pwd -L 2>/dev/null || pwd)"
     local img_bases=()
@@ -915,11 +930,12 @@ __copyet_detect_unmanaged_containers() {
 }
 
 # Bounded 1-level scan of a user-entered directory for unmanaged targets.
-# Usage: __copyet_detect_scan_dir_targets <dir> <python|container> [extra_mod_root]
+# Usage: __copyet_detect_scan_dir_targets <dir> <python|container> [extra_mod_root] [global_only:0|1]
 __copyet_detect_scan_dir_targets() {
     local scan_dir="$1"
     local domain="$2"
     local extra_mod_root="${3:-}"
+    local global_only="${4:-0}"
     local f="" d=""
 
     __COPYET_UNMANAGED_PATHS=()
@@ -929,7 +945,7 @@ __copyet_detect_scan_dir_targets() {
     declare -gA __COPYET_UNMANAGED_SEEN=()
 
     [ -d "$scan_dir" ] || return 1
-    __copyet_detect_collect_managed_paths "$extra_mod_root"
+    __copyet_detect_collect_managed_paths "$extra_mod_root" "$global_only"
 
     if [ "$domain" = "container" ]; then
         for f in "${scan_dir}"/*.sif "${scan_dir}"/*.simg; do
