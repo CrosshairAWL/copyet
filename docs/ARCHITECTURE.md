@@ -95,24 +95,26 @@ copyet/
 
 Release code is decoupled from config and module storage so upgrades and uninstalls never wipe site configs or modules. Both `pyet --version` and `bin/copyet-install` read the root `VERSION` file directly (zero dependency on `.git/`).
 
-`bin/copyet-install` subcommands:
-- `install`: Deploy `releases/v<VERSION>`, initialize `etc/copyet.conf` (if absent) and module dirs, point `current`, and install shell hook.
+`bin/copyet-install` subcommands (running with no args on a TTY launches `menu`):
+- `menu`: Interactive wizard covering Local/Global `install`, `update`, `stage`, `activate`/rollback (numbered picker of installed releases), and `uninstall` (standard vs. Danger Zone purge).
+- `install`: Deploy `releases/v<VERSION>`, initialize `etc/copyet.conf` (if absent) and module dirs, point `current`, and configure shell hook.
 - `stage`: Deploy `releases/v<VERSION>` **without** flipping `current` (for canary QA in a single shell via `source <prefix>/releases/v<VERSION>/init/profile.sh`).
 - `activate <ver>` / `rollback <ver>`: Atomically flip `current -> releases/v<ver>`.
 - `update`: Convenience shortcut (`stage` + `activate` for current `VERSION`).
 - `uninstall [--purge]`: Remove shell hook and `app`/`releases`; keep config and modules unless `--purge` is passed.
 
-### Global Installation (Shared NFS / Stateless Nodes Friendly)
+### Global Installation (Shared NFS / Stateless Nodes Friendly — Non-Root First)
 
-Command: `sudo ./bin/copyet-install install --global --prefix /share/software/copyet`
+Command: `./bin/copyet-install install --global --prefix /share/software` *(auto-appends `/copyet` → `/share/software/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed)*
 
 ```text
 <prefix>/
-├── current -> releases/v0.1.0      # Atomic symlink for upgrades & rollbacks across nodes
+├── current -> releases/v0.3.0      # Atomic symlink for upgrades & rollbacks across nodes
 ├── releases/
-│   └── v0.1.0/                     # Immutable release (bin/, init/, lib/, share/)
+│   └── v0.3.0/                     # Immutable release (bin/, init/, lib/, share/)
 ├── etc/
-│   └── copyet.conf                 # Site config (never overwritten on update)
+│   ├── copyet.conf                 # Site config (never overwritten on update)
+│   └── profile.d-copyet.sh         # Staged 5-line shell hook template (chmod 644)
 ├── modules/                        # Global module roots (each subdir auto-added to COPYET_MODULEPATH)
 │   ├── core/                       # Default global category root
 │   │   ├── header.txt              # Optional section title for `pyet list`
@@ -126,9 +128,9 @@ Command: `sudo ./bin/copyet-install install --global --prefix /share/software/co
 └── images/                         # Optional default root for global container images
 ```
 
-- Installs a minimal, stable `/etc/profile.d/copyet.sh` shim sourcing `<prefix>/current/init/profile.sh`.
+- **Non-root / `root_squash` NFS friendly**: Runs as the software maintainer user without `sudo` (writes `<prefix>/etc/profile.d-copyet.sh` first). If `/etc/profile.d` is not writable, prompts to escalate **only** `sudo install -m 644` (interactive TTY) or prints the 1-line handoff command for S-LS / Warewulf (`--profile-d none` skips the system hook).
 - `init/profile.sh` guards on `[ -n "${BASH_VERSION:-}" ] || return 0`, emits zero stdout, prepends `<prefix>/current/bin` to `PATH` (for `pyet-run`), exports `copyet`/`pyet` functions for standard non-login/Slurm shells (no non-standard `#SBATCH` flags required), and registers tab completion only when interactive (`[[ $- == *i* ]]`).
-- Cluster upgrades and rollbacks happen via an atomic `current` symlink flip on shared storage without rebuilding stateless compute-node images.
+- Cluster upgrades and rollbacks happen via an atomic `current` symlink flip on shared storage without `root` or rebuilding stateless compute-node images.
 
 ### Local Installation (Single OS User / Global Override)
 
@@ -137,8 +139,8 @@ Command: `./bin/copyet-install install --local`
 ```text
 ~/.local/share/copyet/
 ├── app/
-│   ├── current -> releases/v0.1.0
-│   └── releases/v0.1.0/
+│   ├── current -> releases/v0.3.0
+│   └── releases/v0.3.0/
 ├── modules/                        # User-defined modules
 └── modules-byadmin/                # Admin-created user-request modules
 ~/.config/copyet/
