@@ -2,7 +2,7 @@
 
 **copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired lifecycle manager for **Conda/Mamba/Micromamba**, **Python venv**, and **Apptainer/Singularity** environments on HPC clusters and Linux workstations.
 
-`v0.2.0` · [MIT License](LICENSE) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md)
+`v0.3.0` · [MIT License](LICENSE) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md)
 
 Both **`copyet`** and its short alias **`pyet`** work identically (with tab completion).
 
@@ -57,8 +57,8 @@ sudo install -m 644 /share/software/copyet/etc/profile.d-copyet.sh /etc/profile.
 
 # 3. Future upgrades & rollbacks run 100% non-root via atomic `current` symlink flips
 ./bin/copyet-install stage --global --prefix /share/software/copyet
-source /share/software/copyet/releases/v0.2.0/init/profile.sh && pyet doctor --all
-./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
+source /share/software/copyet/releases/v0.3.0/init/profile.sh && pyet doctor --all
+./bin/copyet-install activate --global --prefix /share/software/copyet 0.3.0
 
 # One-shot upgrade, instant rollback, or uninstall (preserves etc/ & modules/ unless --purge)
 ./bin/copyet-install update --global --prefix /share/software/copyet

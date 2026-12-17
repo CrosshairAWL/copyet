@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+Interactive installer management menu and non-root-first global deployment workflow for `root_squash` NFS and Warewulf HPC clusters.
+
+### Added
+- **Interactive Installer Menu (`bin/copyet-install`)**:
+  - Running `./bin/copyet-install` on a TTY (or `./bin/copyet-install menu`) opens an interactive wizard covering Local and Global `install`, `update`, `stage`, `activate`/rollback (with a numbered picker of installed releases), and `uninstall` (standard vs. purge with red Danger Zone `yes` confirmation).
+  - Auto-appends `/copyet` to `--global --prefix` when missing (e.g., `/share/software` → `/share/software/copyet`, idempotent if `/copyet` is already present; `--exact-prefix` escape hatch for custom directory names).
+  - Non-root-first `profile.d` handling: checks prefix writability upfront, always saves `<prefix>/etc/profile.d-copyet.sh` (`chmod 644`), and offers targeted `sudo install -m 644` / `sudo rm -f` escalation only for `/etc/profile.d/copyet.sh` (or exits `0` cleanly with the exact handoff commands for S-LS / Warewulf). Added `--profile-d none` option.
+- **Documentation**:
+  - Updated `README.md` and `docs/USER_GUIDE.md` to lead with the non-root-first global install and Warewulf live-copy + overlay workflow.
+
 ## [0.2.0] - 2026-12-16
 
 Exploratory HPC/WSL QA polish, streamlined CLI subcommands, safer environment transitions, and terminal UI overhaul.

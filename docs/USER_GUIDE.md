@@ -59,11 +59,11 @@ sudo install -m 644 /share/software/copyet/etc/profile.d-copyet.sh /etc/profile.
 
 # 3. Zero-downtime staged upgrade + canary QA (100% non-root as maintainer)
 ./bin/copyet-install stage --global --prefix /share/software/copyet
-source /share/software/copyet/releases/v0.2.0/init/profile.sh
+source /share/software/copyet/releases/v0.3.0/init/profile.sh
 pyet --version && pyet doctor --all
 
 # 4. Atomic cutover across login, compute, and interactive nodes (no image rebuild)
-./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
+./bin/copyet-install activate --global --prefix /share/software/copyet 0.3.0
 
 # One-shot upgrade, instant rollback, or uninstall (keeps etc/ & modules/ unless --purge)
 ./bin/copyet-install update --global --prefix /share/software/copyet
@@ -408,8 +408,8 @@ Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 1. **Stage & canary before cutover (100% non-root on `root_squash` NFS)**:
    ```bash
    ./bin/copyet-install stage --global --prefix /share/software/copyet
-   source /share/software/copyet/releases/v0.2.0/init/profile.sh && pyet doctor --all
-   ./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
+   source /share/software/copyet/releases/v0.3.0/init/profile.sh && pyet doctor --all
+   ./bin/copyet-install activate --global --prefix /share/software/copyet 0.3.0
    ```
    *(For first-time Warewulf rollout, copy `/share/software/copyet/etc/profile.d-copyet.sh` to `/etc/profile.d/copyet.sh` (`chmod 644`) across live login, compute, and OOD nodes, then persist that same 5-line file in your Warewulf overlay or base image. Future upgrades never touch Warewulf.)*
 2. **Configure `<prefix>/etc/copyet.conf`**:
