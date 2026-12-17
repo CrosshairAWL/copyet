@@ -30,7 +30,7 @@
 copyet/
 ├── VERSION                         # Single source of truth for copyet version (no .git dependency)
 ├── bin/
-│   ├── copyet-install              # Local & global install / stage / activate / update / rollback / uninstall
+│   ├── copyet-setup              # Local & global install / stage / activate / update / rollback / uninstall
 │   └── pyet-run                    # Batch container runner (`exec apptainer exec ...` from COPYET_ACTIVE_CONTAINER_*)
 ├── init/
 │   ├── profile.sh                  # Shell hook: adds bin/ to PATH, defines copyet() & pyet(), export -f, completion
@@ -93,9 +93,9 @@ copyet/
 
 ## 3. Installation & Activation
 
-Release code is decoupled from config and module storage so upgrades and uninstalls never wipe site configs or modules. Both `pyet --version` and `bin/copyet-install` read the root `VERSION` file directly (zero dependency on `.git/`).
+Release code is decoupled from config and module storage so upgrades and uninstalls never wipe site configs or modules. Both `pyet --version` and `bin/copyet-setup` read the root `VERSION` file directly (zero dependency on `.git/`).
 
-`bin/copyet-install` subcommands (running with no args on a TTY launches `menu`):
+`bin/copyet-setup` subcommands (running with no args on a TTY launches `menu`):
 - `menu`: Interactive wizard covering Local/Global `install`, `update`, `stage`, `activate`/rollback (numbered picker of installed releases), and `uninstall` (standard vs. Danger Zone purge).
 - `install`: Deploy `releases/v<VERSION>`, initialize `etc/copyet.conf` (if absent) and module dirs, point `current`, and configure shell hook.
 - `stage`: Deploy `releases/v<VERSION>` **without** flipping `current` (for canary QA in a single shell via `source <prefix>/releases/v<VERSION>/init/profile.sh`).
@@ -105,7 +105,7 @@ Release code is decoupled from config and module storage so upgrades and uninsta
 
 ### Global Installation (Shared NFS / Stateless Nodes Friendly — Non-Root First)
 
-Command: `./bin/copyet-install install --global --prefix /shared/apps` *(auto-appends `/copyet` → `/shared/apps/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed)*
+Command: `./bin/copyet-setup install --global --prefix /shared/apps` *(auto-appends `/copyet` → `/shared/apps/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed)*
 
 ```text
 <prefix>/
@@ -134,7 +134,7 @@ Command: `./bin/copyet-install install --global --prefix /shared/apps` *(auto-ap
 
 ### Local Installation (Single OS User / Global Override)
 
-Command: `./bin/copyet-install install --local`
+Command: `./bin/copyet-setup install --local`
 
 ```text
 ~/.local/share/copyet/
@@ -326,7 +326,7 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 
 | Milestone | Scope & Exit Criteria |
 | :--- | :--- |
-| **M1 — Foundation & Installer** | Repo skeleton, `VERSION`, `init/profile.sh` (`copyet` & `pyet`), `lib/core/{dispatch,config,ui}.sh`, `help`, `version`, `bin/copyet-install` (`install`/`stage`/`activate`/`update`/`rollback`/`uninstall` for `--local` & `--global`), `tests/run_tests.sh`. |
+| **M1 — Foundation & Installer** | Repo skeleton, `VERSION`, `init/profile.sh` (`copyet` & `pyet`), `lib/core/{dispatch,config,ui}.sh`, `help`, `version`, `bin/copyet-setup` (`install`/`stage`/`activate`/`update`/`rollback`/`uninstall` for `--local` & `--global`), `tests/run_tests.sh`. |
 | **M2 — Module Format & Registry** | `lib/core/{module_io,registry}.sh`, `list`, `info`, `use`/`unuse` (`COPYET_MODULEPATH`), Lmod-style `<name>/<version>` + `default` symlink resolution + shadow warnings + category headers, `tests/test_module_io.sh`, `tests/test_registry.sh`. |
 | **M3 — Load/Unload (Conda & Venv)** | `lib/core/{state,limiter}.sh`, `lib/providers/{conda,python}_provider.sh`, `lib/runtimes/{conda,venv}.sh`, `load`, `unload`, `active`, strict rollback tests (`tests/test_load_unload.sh`). |
 | **M4 — Apptainer & Slurm Scanner** | `lib/providers/container_provider.sh`, `lib/runtimes/apptainer.sh` (GPU auto-detect, trap-safe interactive shim, `--batch`), `bin/pyet-run`, `lib/commands/ss.sh`, `tests/test_ss.sh`. |

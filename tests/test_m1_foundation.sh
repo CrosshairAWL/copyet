@@ -212,7 +212,7 @@ EOF
     assert_contains "$cfg_out" "COLOR=0" "explicit environment override wins over defaults/files"
 }
 
-# --- 5. copyet-install --local full lifecycle ---
+# --- 5. copyet-setup --local full lifecycle ---
 
 test_installer_local() {
     local loc_home="$TMP_ROOT/local_home"
@@ -221,13 +221,13 @@ test_installer_local() {
     mkdir -p "$loc_home"
     printf '# pre-existing bashrc line\nexport FOO=bar\n' > "$loc_rc"
 
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" install --local --bashrc "$loc_rc" >/dev/null
     assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${CUR_VER}" "local install sets current symlink"
     if [ -d "$loc_prefix/modules" ]; then pass "local install creates modules dir"; else fail "missing local modules dir"; fi
     if [ -d "$loc_prefix/modules-byadmin" ]; then pass "local install creates modules-byadmin dir"; else fail "missing modules-byadmin dir"; fi
 
     # Idempotent re-install must not duplicate fenced block
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" install --local --bashrc "$loc_rc" >/dev/null
     local fence_count
     fence_count="$(grep -c '# >>> copyet init >>>' "$loc_rc")"
     assert_eq "$fence_count" "1" "local re-install keeps single fenced block in bashrc"
@@ -244,10 +244,10 @@ test_installer_local() {
     printf '%s\n' "$mock_next" > "$loc_prefix/app/releases/v${mock_next}/VERSION"
 
     # Stage current repo VERSION should NOT flip current when current points to v${mock_next}
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" activate --local "$mock_next" >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" activate --local "$mock_next" >/dev/null
     assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${mock_next}" "local activate switches current to v${mock_next}"
 
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" stage --local >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" stage --local >/dev/null
     assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${mock_next}" "local stage does not alter current symlink"
 
     # Canary source of staged release
@@ -256,7 +256,7 @@ test_installer_local() {
     assert_contains "$canary_ver" "copyet v${CUR_VER}" "staged local release runs cleanly for canary QA"
 
     # Rollback to v${CUR_VER}
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" rollback --local "v${CUR_VER}" >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" rollback --local "v${CUR_VER}" >/dev/null
     assert_eq "$(readlink "$loc_prefix/app/current")" "releases/v${CUR_VER}" "local rollback flips current symlink"
 
     # Create user data to confirm non-purge uninstall preserves it
@@ -264,7 +264,7 @@ test_installer_local() {
     mkdir -p "$loc_home/.config/copyet"
     printf 'COPYET_COLOR=0\n' > "$loc_home/.config/copyet/copyet.conf"
 
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" uninstall --local --bashrc "$loc_rc" >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" uninstall --local --bashrc "$loc_rc" >/dev/null
     if [ ! -e "$loc_prefix/app" ]; then pass "local uninstall removes app/"; else fail "local uninstall left app/"; fi
     if [ -f "$loc_prefix/modules/sample.copyet" ]; then pass "local uninstall preserves modules/"; else fail "local uninstall wiped modules/"; fi
     if [ -f "$loc_home/.config/copyet/copyet.conf" ]; then pass "local uninstall preserves copyet.conf"; else fail "local uninstall wiped copyet.conf"; fi
@@ -272,12 +272,12 @@ test_installer_local() {
     assert_contains "$(cat "$loc_rc")" "export FOO=bar" "local uninstall preserves existing bashrc content"
 
     # Purge removes modules and config
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" uninstall --local --bashrc "$loc_rc" --purge >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" uninstall --local --bashrc "$loc_rc" --purge >/dev/null
     if [ ! -e "$loc_prefix/modules" ]; then pass "local uninstall --purge removes modules/"; else fail "purge left modules/"; fi
     if [ ! -e "$loc_home/.config/copyet/copyet.conf" ]; then pass "local uninstall --purge removes copyet.conf"; else fail "purge left copyet.conf"; fi
 }
 
-# --- 6. copyet-install --global & local-over-global coexistence ---
+# --- 6. copyet-setup --global & local-over-global coexistence ---
 
 test_installer_global_and_override() {
     local shared_base="$TMP_ROOT/shared_sw"
@@ -289,7 +289,7 @@ test_installer_global_and_override() {
 
     # Passing parent dir (--prefix .../shared_sw) auto-appends /copyet
     # Run under restrictive umask 077 to verify global dirs/files remain world-readable
-    (umask 077 && "$REPO_ROOT/bin/copyet-install" install --global --prefix "$shared_base" --profile-d "$glob_profile" >/dev/null)
+    (umask 077 && "$REPO_ROOT/bin/copyet-setup" install --global --prefix "$shared_base" --profile-d "$glob_profile" >/dev/null)
     assert_eq "$(readlink "$glob_prefix/current")" "releases/v${CUR_VER}" "global install auto-appends /copyet and sets current symlink"
     if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global install initializes etc/copyet.conf"; else fail "missing global copyet.conf"; fi
     if [ -f "$glob_prefix/etc/profile.d-copyet.sh" ]; then pass "global install saves profile.d template in etc/"; else fail "missing profile.d template"; fi
@@ -311,13 +311,13 @@ test_installer_global_and_override() {
 
     # Site config must NOT be overwritten on update (and passing .../copyet is idempotent, no /copyet/copyet)
     printf 'COPYET_ADMIN_CONTACT="custom@cluster.local"\n' > "$glob_prefix/etc/copyet.conf"
-    "$REPO_ROOT/bin/copyet-install" update --global --prefix "$glob_prefix" >/dev/null
+    "$REPO_ROOT/bin/copyet-setup" update --global --prefix "$glob_prefix" >/dev/null
     assert_contains "$(cat "$glob_prefix/etc/copyet.conf")" "custom@cluster.local" "global update preserves site copyet.conf"
     if [ ! -d "$glob_prefix/copyet" ]; then pass "global update with .../copyet does not double-append /copyet"; else fail "created nested copyet/copyet"; fi
 
     # --exact-prefix installs verbatim without appending /copyet
     local exact_dir="$TMP_ROOT/custom_exact_dir"
-    "$REPO_ROOT/bin/copyet-install" install --global --prefix "$exact_dir" --exact-prefix --profile-d none >/dev/null
+    "$REPO_ROOT/bin/copyet-setup" install --global --prefix "$exact_dir" --exact-prefix --profile-d none >/dev/null
     assert_eq "$(readlink "$exact_dir/current")" "releases/v${CUR_VER}" "--exact-prefix installs verbatim without /copyet suffix"
 
     # Non-root-first fallback when profile.d dir is not writable (simulates non-root admin + root_squash NFS)
@@ -327,7 +327,7 @@ test_installer_global_and_override() {
     chmod 555 "$ro_profd_dir"
     local nonroot_out="" nonroot_rc=0
     set +e
-    nonroot_out="$("$REPO_ROOT/bin/copyet-install" install --global --prefix "$ro_base" --profile-d "${ro_profd_dir}/copyet.sh" 2>&1)"
+    nonroot_out="$("$REPO_ROOT/bin/copyet-setup" install --global --prefix "$ro_base" --profile-d "${ro_profd_dir}/copyet.sh" 2>&1)"
     nonroot_rc=$?
     set -e
     chmod 755 "$ro_profd_dir"
@@ -339,7 +339,7 @@ test_installer_global_and_override() {
     local menu_base="$TMP_ROOT/menu_nfs"
     mkdir -p "$menu_base"
     local menu_inst_out=""
-    menu_inst_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="" "$REPO_ROOT/bin/copyet-install" menu <<EOF 2>&1
+    menu_inst_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="" "$REPO_ROOT/bin/copyet-setup" menu <<EOF 2>&1
 2
 2
 ${menu_base}
@@ -347,11 +347,11 @@ ${menu_base}
 2
 EOF
 )"
-    assert_contains "$menu_inst_out" "| copyet-install v${CUR_VER} ---" "interactive menu shows bordered splash card"
+    assert_contains "$menu_inst_out" "| copyet-setup v${CUR_VER} ---" "interactive menu shows bordered splash card"
     assert_eq "$(readlink "${menu_base}/copyet/current")" "releases/v${CUR_VER}" "interactive menu global install deployed release"
 
     local menu_purge_out=""
-    menu_purge_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="${menu_base}/copyet" "$REPO_ROOT/bin/copyet-install" menu <<'EOF' 2>&1
+    menu_purge_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="${menu_base}/copyet" "$REPO_ROOT/bin/copyet-setup" menu <<'EOF' 2>&1
 2
 1
 5
@@ -365,7 +365,7 @@ EOF
 
     local menu_exit_out="" menu_exit_rc=0
     set +e
-    menu_exit_out="$(printf '0\n' | "$REPO_ROOT/bin/copyet-install" menu 2>&1)"
+    menu_exit_out="$(printf '0\n' | "$REPO_ROOT/bin/copyet-setup" menu 2>&1)"
     menu_exit_rc=$?
     set -e
     assert_eq "$menu_exit_rc" "0" "interactive menu (0) Exit returns 0 cleanly"
@@ -373,13 +373,13 @@ EOF
 
     # Invalid version activation fails cleanly
     set +e
-    "$REPO_ROOT/bin/copyet-install" activate --global --prefix "$glob_prefix" 9.9.9 >/dev/null 2>&1
+    "$REPO_ROOT/bin/copyet-setup" activate --global --prefix "$glob_prefix" 9.9.9 >/dev/null 2>&1
     local bad_rc=$?
     set -e
     assert_eq "$bad_rc" "1" "activate rejects non-existent release"
 
     # Coexistence: global sourced first, then local overrides while retaining global visibility
-    HOME="$loc_home" "$REPO_ROOT/bin/copyet-install" install --local --bashrc "$loc_rc" >/dev/null
+    HOME="$loc_home" "$REPO_ROOT/bin/copyet-setup" install --local --bashrc "$loc_rc" >/dev/null
     local coexist_out
     coexist_out="$(HOME="$loc_home" bash --noprofile --norc -c "
         source '$glob_profile'
@@ -396,16 +396,23 @@ EOF
     assert_contains "$coexist_out" "SITE_CONTACT=custom@cluster.local" "local install inherits site copyet.conf"
 
     # Global uninstall preserves etc/ and modules/ unless --purge
-    "$REPO_ROOT/bin/copyet-install" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
+    "$REPO_ROOT/bin/copyet-setup" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
     if [ ! -e "$glob_profile" ]; then pass "global uninstall removes profile.d shim"; else fail "profile.d shim remained"; fi
     if [ ! -e "$glob_prefix/releases" ]; then pass "global uninstall removes releases/"; else fail "releases/ remained"; fi
     if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global uninstall preserves etc/copyet.conf"; else fail "etc/copyet.conf wiped"; fi
     if [ -d "$glob_prefix/modules/core" ]; then pass "global uninstall preserves modules/"; else fail "modules/ wiped"; fi
 
-    "$REPO_ROOT/bin/copyet-install" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" --purge >/dev/null
+    # Populate envs/ with a dummy env to verify --purge preserves non-empty envs/
+    mkdir -p "$glob_prefix/envs/demo_env"
+    "$REPO_ROOT/bin/copyet-setup" uninstall --global --prefix "$glob_prefix" --profile-d "$glob_profile" --purge >/dev/null
     if [ ! -e "$glob_prefix/etc" ]; then pass "global uninstall --purge removes etc/"; else fail "purge left etc/"; fi
     if [ ! -e "$glob_prefix/modules" ]; then pass "global uninstall --purge removes modules/"; else fail "purge left modules/"; fi
-    if [ -d "$glob_prefix/envs" ]; then pass "global uninstall --purge preserves envs/"; else fail "purge wiped envs/"; fi
+    if [ -d "$glob_prefix/envs/demo_env" ]; then pass "global uninstall --purge preserves non-empty envs/"; else fail "purge wiped non-empty envs/"; fi
+    if [ ! -e "$glob_prefix/images" ]; then pass "global uninstall --purge removes empty images/"; else fail "purge left empty images/"; fi
+
+    # Empty envs/ and images/ are removed cleanly along with prefix on --purge
+    "$REPO_ROOT/bin/copyet-setup" uninstall --global --prefix "$exact_dir" --exact-prefix --profile-d none --purge >/dev/null
+    if [ ! -e "$exact_dir" ]; then pass "global uninstall --purge removes empty envs/, images/, and prefix"; else fail "purge left empty prefix dir: $exact_dir"; fi
 }
 
 test_ui_wrapping() {

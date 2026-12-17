@@ -26,7 +26,7 @@ It wraps your environments and container images in simple declarative `.copyet` 
 Clone the repository or extract a release tarball, then launch the interactive installer:
 
 ```bash
-./bin/copyet-install
+./bin/copyet-setup
 ```
 
 The menu handles install, update, rollback, and uninstall for both scopes:

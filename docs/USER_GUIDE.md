@@ -20,25 +20,25 @@
 
 ## 1. Install, Upgrade, Rollback & Uninstall
 
-Run **`./bin/copyet-install`** with no arguments on a terminal (or `./bin/copyet-install menu`) for the interactive management wizard covering local/global `install`, `update`, `stage`, `activate`/`rollback`, and `uninstall`, or use CLI flags directly:
+Run **`./bin/copyet-setup`** with no arguments on a terminal (or `./bin/copyet-setup menu`) for the interactive management wizard covering local/global `install`, `update`, `stage`, `activate`/`rollback`, and `uninstall`, or use CLI flags directly:
 
 ### Local Installation (Single OS User / Workstation / Personal Override)
 
 ```bash
 # Install from a repo checkout or unpacked release tarball
-./bin/copyet-install install --local
+./bin/copyet-setup install --local
 source ~/.bashrc
 pyet --version && pyet doctor
 
 # Upgrade to a newer VERSION (preserves ~/.config/copyet/ and modules)
-./bin/copyet-install update --local
+./bin/copyet-setup update --local
 
 # Roll back to a previously installed version
-./bin/copyet-install rollback --local 0.1.0
+./bin/copyet-setup rollback --local 0.1.0
 
 # Uninstall (keeps config & modules unless --purge is added)
-./bin/copyet-install uninstall --local
-./bin/copyet-install uninstall --local --purge
+./bin/copyet-setup uninstall --local
+./bin/copyet-setup uninstall --local --purge
 ```
 
 ### Global Installation (Shared NFS / Stateless HPC Nodes — Non-Root First)
@@ -49,26 +49,26 @@ Run as a user with write access to your shared prefix **without `sudo`** (works 
 # 1. First-time install onto shared NFS without sudo
 #    Deploys releases/, current, etc/copyet.conf, modules/core/, and saves
 #    /shared/apps/copyet/etc/profile.d-copyet.sh (non-root safe).
-./bin/copyet-install install --global --prefix /shared/apps
+./bin/copyet-setup install --global --prefix /shared/apps
 
 # 2. One-time global shell hook activation (only this step needs root)
-#    In interactive mode, copyet-install prompts to escalate only this file copy;
+#    In interactive mode, copyet-setup prompts to escalate only this file copy;
 #    on stateless HPC clusters, copy to live nodes (login, compute, OOD)
 #    and add to your node provisioning overlay/image for future reboots:
 sudo install -m 644 /shared/apps/copyet/etc/profile.d-copyet.sh /etc/profile.d/copyet.sh
 
 # 3. Zero-downtime staged upgrade + canary QA (100% non-root)
-./bin/copyet-install stage --global --prefix /shared/apps/copyet
+./bin/copyet-setup stage --global --prefix /shared/apps/copyet
 source /shared/apps/copyet/releases/v0.3.0/init/profile.sh
 pyet --version && pyet doctor --all
 
 # 4. Atomic cutover across login, compute, and interactive nodes (no image rebuild)
-./bin/copyet-install activate --global --prefix /shared/apps/copyet 0.3.0
+./bin/copyet-setup activate --global --prefix /shared/apps/copyet 0.3.0
 
 # One-shot upgrade, instant rollback, or uninstall (keeps etc/ & modules/ unless --purge)
-./bin/copyet-install update --global --prefix /shared/apps/copyet
-./bin/copyet-install rollback --global --prefix /shared/apps/copyet <prev-ver>
-./bin/copyet-install uninstall --global --prefix /shared/apps/copyet
+./bin/copyet-setup update --global --prefix /shared/apps/copyet
+./bin/copyet-setup rollback --global --prefix /shared/apps/copyet <prev-ver>
+./bin/copyet-setup uninstall --global --prefix /shared/apps/copyet
 ```
 
 *(Pass `--profile-d none` if activating manually or via an Lmod modulefile instead of `/etc/profile.d`. If installing into a root-owned local directory such as `/opt/copyet`, run the installer with `sudo`.)*
@@ -407,9 +407,9 @@ Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 
 1. **Stage & canary before cutover (100% non-root on `root_squash` NFS)**:
    ```bash
-   ./bin/copyet-install stage --global --prefix /shared/apps/copyet
+   ./bin/copyet-setup stage --global --prefix /shared/apps/copyet
    source /shared/apps/copyet/releases/v0.3.0/init/profile.sh && pyet doctor --all
-   ./bin/copyet-install activate --global --prefix /shared/apps/copyet 0.3.0
+   ./bin/copyet-setup activate --global --prefix /shared/apps/copyet 0.3.0
    ```
    *(For first-time stateless cluster rollout, copy `/shared/apps/copyet/etc/profile.d-copyet.sh` to `/etc/profile.d/copyet.sh` (`chmod 644`) across live login, compute, and OOD nodes, then persist that same 5-line file in your node provisioning overlay or base image. Future upgrades never require image rebuilds.)*
 2. **Configure `<prefix>/etc/copyet.conf`**:

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Renamed `bin/copyet-install` → `bin/copyet-setup` to reflect its full install/update/stage/rollback/uninstall lifecycle without colliding with `pyet manage`.
+- Simplified global interactive prefix menu to `/opt/copyet` and custom path (showing parent-directory examples like `/opt`, `/shared/apps` to highlight `/copyet` auto-append), and removed site-specific phrasing across scripts, docs, and tests.
+- Global `uninstall --purge` now removes empty `envs/`, `images/`, and `<prefix>` directories automatically while still preserving non-empty `envs/` or `images/`.
+
+### Fixed
+- `bin/copyet-setup`: Fixed global release permissions (`mktemp -d` created `0700` release directories) by applying `chmod -R a+rX` to staged global releases, `755` to `bin/*` and container shims, and world-readable permissions to global prefix directories and `etc/copyet.conf` even under restrictive `umask`.
+
 ## [0.3.0] - 2026-12-17
 
 Interactive installer management menu and non-root-first global deployment workflow for `root_squash` NFS and stateless HPC clusters.

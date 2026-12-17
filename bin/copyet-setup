@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# copyet-install — Install, stage, activate, update, rollback, or uninstall copyet.
+# copyet-setup — Install, stage, activate, update, rollback, or uninstall copyet.
 # Supports local (single OS user) and global (shared NFS / stateless nodes) deployments.
 # Non-root first: writes into user/admin-writable prefixes without sudo,
 # escalating only the local /etc/profile.d shim step when needed and confirmed.
@@ -178,12 +178,12 @@ usage() {
     local ver
     ver="$(read_src_version)"
     cat <<EOF
-| copyet-install v${ver}
+| copyet-setup v${ver}
 
 Usage:
-  copyet-install                                   Launch interactive menu (TTY)
-  copyet-install menu                              Launch interactive menu
-  copyet-install <action> (--local | --global --prefix <dir>) [options] [version]
+  copyet-setup                                     Launch interactive menu (TTY)
+  copyet-setup menu                                Launch interactive menu
+  copyet-setup <action> (--local | --global --prefix <dir>) [options] [version]
 
 Actions:
   menu                   Interactive wizard for install, update, stage, activate, uninstall
@@ -297,7 +297,7 @@ write_global_hook_template() {
     tmp_hook="$(mktemp "${dest_dir}/.profile.d-copyet.tmp.XXXXXX")"
     CLEANUP_PATHS+=("$tmp_hook")
     cat > "$tmp_hook" <<EOF
-# Managed by copyet-install (global)
+# Managed by copyet-setup (global)
 [ -n "\${BASH_VERSION:-}" ] || return 0
 if [ -r "${prefix}/current/init/profile.sh" ]; then
     # shellcheck source=/dev/null
@@ -545,7 +545,7 @@ do_stage() {
     info "Staging copyet v${ver} (${mode}) into ${releases_dir}/v${ver}"
     deploy_release "$releases_dir" "$ver" "$mode"
     ok "Staged release v${ver} (current symlink unchanged)"
-    local activate_hint="copyet-install activate --${mode}"
+    local activate_hint="copyet-setup activate --${mode}"
     if [ "$mode" = "global" ]; then
         activate_hint="${activate_hint} --prefix ${prefix}"
     fi
@@ -610,7 +610,14 @@ do_uninstall() {
 
         if [ "$purge" -eq 1 ]; then
             rm -rf "${prefix:?}/etc" "${prefix:?}/modules"
-            ok "Purged site config and modules under ${prefix} (envs/ and images/ preserved)"
+            rmdir "${prefix}/envs" 2>/dev/null || true
+            rmdir "${prefix}/images" 2>/dev/null || true
+            rmdir "$prefix" 2>/dev/null || true
+            if [ -d "${prefix}/envs" ] || [ -d "${prefix}/images" ]; then
+                ok "Purged site config and modules under ${prefix} (non-empty envs/ or images/ preserved)"
+            else
+                ok "Purged copyet installation at ${prefix}"
+            fi
         else
             info "Preserved ${prefix}/etc and ${prefix}/modules (pass --purge to remove)"
         fi
@@ -728,15 +735,15 @@ interactive_pick_release_version() {
 }
 
 run_interactive_menu() {
-    local ver="" mode="" prefix="" profile_d="${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}"
-    local bashrc="${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}"
+    local ver="" mode="" prefix="" profile_d="${COPYET_SETUP_PROFILE_D:-${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}}"
+    local bashrc="${COPYET_SETUP_BASHRC:-${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}}"
     local scope_sel="" act_sel=""
 
     INTERACTIVE_MODE=1
     ver="$(read_src_version)"
 
     [ -t 1 ] && printf '\n'
-    __copyet_ui_box "copyet-install v${ver}" \
+    __copyet_ui_box "copyet-setup v${ver}" \
         "Install, update, stage, roll back, or uninstall copyet" \
         "for a single user (--local) or shared cluster (--global)."
 
@@ -788,7 +795,7 @@ run_interactive_menu() {
                         ;;
                     2)
                         printf '\n'
-                        __copyet_ui_read custom_p "Global prefix path (e.g. /opt/copyet or /shared/apps): " 1 || return 0
+                        __copyet_ui_read custom_p "Global prefix path (e.g. /opt, /shared/apps; auto-appends /copyet): " 1 || return 0
                         custom_p="$(trim_str "$custom_p")"
                         if [ -z "$custom_p" ]; then
                             info "Cancelled."
@@ -818,7 +825,7 @@ run_interactive_menu() {
                     1) prefix="/opt/copyet" ;;
                     2)
                         printf '\n'
-                        __copyet_ui_read custom_p "Global prefix path (e.g. /opt/copyet or /shared/apps): " 1 || return 0
+                        __copyet_ui_read custom_p "Global prefix path (e.g. /opt, /shared/apps; auto-appends /copyet): " 1 || return 0
                         custom_p="$(trim_str "$custom_p")"
                         if [ -z "$custom_p" ]; then
                             info "Cancelled."
@@ -1000,8 +1007,8 @@ main() {
     local mode=""
     local prefix=""
     local exact_prefix=0
-    local profile_d="${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}"
-    local bashrc="${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}"
+    local profile_d="${COPYET_SETUP_PROFILE_D:-${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}}"
+    local bashrc="${COPYET_SETUP_BASHRC:-${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}}"
     local purge=0
     local target_ver=""
 
@@ -1011,7 +1018,7 @@ main() {
             exit 0
             ;;
         -v|--version|version)
-            printf 'copyet-install v%s\n' "$(read_src_version)"
+            printf 'copyet-setup v%s\n' "$(read_src_version)"
             exit 0
             ;;
         menu|-i|--interactive)
@@ -1023,7 +1030,7 @@ main() {
             shift
             ;;
         *)
-            die "Unknown action: '$1' (run 'copyet-install --help' for usage)"
+            die "Unknown action: '$1' (run 'copyet-setup --help' for usage)"
             ;;
     esac
 
