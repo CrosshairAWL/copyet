@@ -4,8 +4,9 @@
 
 __copyet_load_core_libs() {
     local root="${COPYET_ROOT:-}"
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
 
-    if [ "${__COPYET_CORE_LOADED_ROOT:-}" = "$root" ] \
+    if [ "${__COPYET_CORE_LOADED_KEY:-}" = "$load_key" ] \
         && declare -F __copyet_ui_init >/dev/null 2>&1 \
         && declare -F __copyet_config_load >/dev/null 2>&1; then
         return 0
@@ -21,14 +22,15 @@ __copyet_load_core_libs() {
     # shellcheck source=/dev/null
     source "$root/lib/core/config.sh" || return 1
 
-    __COPYET_CORE_LOADED_ROOT="$root"
+    __COPYET_CORE_LOADED_KEY="$load_key"
     return 0
 }
 
 __copyet_require_registry() {
     local root="${COPYET_ROOT:-}"
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
 
-    if [ "${__COPYET_REG_LOADED_ROOT:-}" = "$root" ] \
+    if [ "${__COPYET_REG_LOADED_KEY:-}" = "$load_key" ] \
         && declare -F __copyet_mod_read >/dev/null 2>&1 \
         && declare -F __copyet_registry_resolve >/dev/null 2>&1; then
         return 0
@@ -44,14 +46,15 @@ __copyet_require_registry() {
     # shellcheck source=/dev/null
     source "$root/lib/core/registry.sh" || return 1
 
-    __COPYET_REG_LOADED_ROOT="$root"
+    __COPYET_REG_LOADED_KEY="$load_key"
     return 0
 }
 
 __copyet_require_state() {
     local root="${COPYET_ROOT:-}"
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
 
-    if [ "${__COPYET_STATE_LOADED_ROOT:-}" = "$root" ] \
+    if [ "${__COPYET_STATE_LOADED_KEY:-}" = "$load_key" ] \
         && declare -F __copyet_state_begin >/dev/null 2>&1 \
         && declare -F __copyet_limiter_apply >/dev/null 2>&1; then
         return 0
@@ -67,7 +70,7 @@ __copyet_require_state() {
     # shellcheck source=/dev/null
     source "$root/lib/core/limiter.sh" || return 1
 
-    __COPYET_STATE_LOADED_ROOT="$root"
+    __COPYET_STATE_LOADED_KEY="$load_key"
     return 0
 }
 

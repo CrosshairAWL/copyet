@@ -4,20 +4,23 @@
 
 __copyet_doctor_require_helpers() {
     local root="${COPYET_ROOT:-}"
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
 
     __copyet_require_registry || return 1
 
-    if ! declare -F __copyet_detect_conda_providers >/dev/null 2>&1; then
+    if [ "${__COPYET_DETECT_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_detect_conda_providers >/dev/null 2>&1; then
         if [ -r "$root/lib/providers/detect.sh" ]; then
             # shellcheck source=/dev/null
             source "$root/lib/providers/detect.sh" || return 1
+            __COPYET_DETECT_LOADED_KEY="$load_key"
         fi
     fi
 
-    if ! declare -F __copyet_apptainer_detect_gpu >/dev/null 2>&1; then
+    if [ "${__COPYET_APPTAINER_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_apptainer_detect_gpu >/dev/null 2>&1; then
         if [ -r "$root/lib/runtimes/apptainer.sh" ]; then
             # shellcheck source=/dev/null
             source "$root/lib/runtimes/apptainer.sh" || return 1
+            __COPYET_APPTAINER_LOADED_KEY="$load_key"
         fi
     fi
     return 0

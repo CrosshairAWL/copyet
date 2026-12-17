@@ -81,12 +81,23 @@ copyet() {
         return 1
     fi
 
-    if [ "${__COPYET_DISPATCH_LOADED_ROOT:-}" != "$COPYET_ROOT" ] || ! declare -F __copyet_dispatch >/dev/null 2>&1; then
+    # Fingerprint resolved release directory (device:inode) so atomic symlink flips
+    # and in-place release replacements hot-reload automatically in already-open shells.
+    local rel_id="" load_key=""
+    rel_id="$(stat -L -c '%d:%i' "$COPYET_ROOT" 2>/dev/null || readlink -f -- "$COPYET_ROOT" 2>/dev/null || printf '%s' "$COPYET_ROOT")"
+    load_key="${COPYET_ROOT}|${rel_id}"
+
+    if [ "${__COPYET_DISPATCH_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_dispatch >/dev/null 2>&1; then
         # shellcheck source=/dev/null
         source "$COPYET_ROOT/lib/core/dispatch.sh" || return 1
-        __COPYET_DISPATCH_LOADED_ROOT="$COPYET_ROOT"
+        __COPYET_DISPATCH_LOADED_KEY="$load_key"
+        if [[ $- == *i* ]] && [ -r "$COPYET_ROOT/init/completion.bash" ]; then
+            # shellcheck source=/dev/null
+            source "$COPYET_ROOT/init/completion.bash" || true
+        fi
     fi
 
+    __COPYET_ACTIVE_LOAD_KEY="$load_key"
     __copyet_dispatch "$@"
 }
 

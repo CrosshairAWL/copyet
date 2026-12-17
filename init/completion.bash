@@ -13,10 +13,15 @@ __copyet_complete_list_modules() {
 
     [ -n "$root" ] && [ -r "$root/lib/core/dispatch.sh" ] || return 0
 
-    # Ensure core + registry helpers are available without side effects
-    if ! declare -F __copyet_registry_scan_root >/dev/null 2>&1; then
+    # Ensure core + registry helpers match active release without side effects
+    local rel_id="" load_key=""
+    rel_id="$(stat -L -c '%d:%i' "$root" 2>/dev/null || readlink -f -- "$root" 2>/dev/null || printf '%s' "$root")"
+    load_key="${root}|${rel_id}"
+    if [ "${__COPYET_REG_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_registry_scan_root >/dev/null 2>&1; then
+        __COPYET_ACTIVE_LOAD_KEY="$load_key"
         # shellcheck source=/dev/null
         source "$root/lib/core/dispatch.sh" >/dev/null 2>&1 || return 0
+        __COPYET_DISPATCH_LOADED_KEY="$load_key"
         __copyet_load_core_libs >/dev/null 2>&1 || return 0
         __copyet_config_load >/dev/null 2>&1 || return 0
         __copyet_require_registry >/dev/null 2>&1 || return 0

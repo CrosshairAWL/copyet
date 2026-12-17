@@ -534,6 +534,61 @@ test_ui_wrapping() {
     assert_eq "$badge_plain_out" "system (/usr/bin/python3) [venv]" "trailing badge emits plain text when color disabled"
 }
 
+test_hot_reload_on_update() {
+    local hr_base="$TMP_ROOT/hotreload_sw"
+    local hr_prefix="${hr_base}/copyet"
+    local hr_profile="$TMP_ROOT/hotreload_profile_d/copyet.sh"
+    local hr_home="$TMP_ROOT/hotreload_home"
+    mkdir -p "$hr_base" "$hr_home"
+
+    "$REPO_ROOT/bin/copyet-setup" install --global --prefix "$hr_base" --profile-d "$hr_profile" >/dev/null
+
+    # Create a distinct v9.9.1 release with modified core (ui.sh) and provider (detect.sh) markers
+    local v2_dir="${hr_prefix}/releases/v9.9.1"
+    cp -R "${hr_prefix}/releases/v${CUR_VER}" "$v2_dir"
+    printf '9.9.1\n' > "${v2_dir}/VERSION"
+    cat >> "${v2_dir}/lib/core/ui.sh" <<'EOF'
+__copyet_hotreload_ui_marker() { printf 'UI_V2_LOADED'; }
+EOF
+    cat >> "${v2_dir}/lib/providers/detect.sh" <<'EOF'
+__copyet_hotreload_detect_marker() { printf 'DETECT_V2_LOADED'; }
+EOF
+
+    local hr_out=""
+    hr_out="$(HOME="$hr_home" bash --noprofile --norc -c "
+        set -u
+        source '$hr_profile'
+        pyet --no-color doctor >/dev/null
+        echo \"BEFORE_VER=\$(pyet --no-color -v | head -n 1)\"
+        echo \"BEFORE_KEY=\${__COPYET_ACTIVE_LOAD_KEY}\"
+        declare -F __copyet_hotreload_ui_marker >/dev/null 2>&1 && echo 'BEFORE_UI=yes' || echo 'BEFORE_UI=no'
+
+        # Flip current -> releases/v9.9.1 while this shell stays open (no re-source!)
+        '$REPO_ROOT/bin/copyet-setup' activate --global --prefix '$hr_prefix' 9.9.1 >/dev/null
+        pyet --no-color doctor >/dev/null
+        echo \"AFTER_VER=\$(pyet --no-color -v | head -n 1)\"
+        echo \"AFTER_KEY=\${__COPYET_ACTIVE_LOAD_KEY}\"
+        declare -F __copyet_hotreload_ui_marker >/dev/null 2>&1 && echo \"UI=\$(__copyet_hotreload_ui_marker)\" || echo 'UI=missing'
+        declare -F __copyet_hotreload_detect_marker >/dev/null 2>&1 && echo \"DET=\$(__copyet_hotreload_detect_marker)\" || echo 'DET=missing'
+
+        # Roll back to v${CUR_VER} and then perform same-version in-place update (new inode)
+        '$REPO_ROOT/bin/copyet-setup' rollback --global --prefix '$hr_prefix' '${CUR_VER}' >/dev/null
+        pyet --no-color -v >/dev/null
+        k_rb=\"\${__COPYET_ACTIVE_LOAD_KEY}\"
+        '$REPO_ROOT/bin/copyet-setup' update --global --prefix '$hr_prefix' >/dev/null
+        pyet --no-color -v >/dev/null
+        k_up=\"\${__COPYET_ACTIVE_LOAD_KEY}\"
+        [ \"\$k_rb\" != \"\$k_up\" ] && echo 'INPLACE_CHANGED=yes' || echo 'INPLACE_CHANGED=no'
+    ")"
+
+    assert_contains "$hr_out" "BEFORE_VER=| copyet v${CUR_VER}" "already-open shell starts on v${CUR_VER}"
+    assert_contains "$hr_out" "BEFORE_UI=no" "v2 marker not present before activate"
+    assert_contains "$hr_out" "AFTER_VER=| copyet v9.9.1" "already-open shell hot-reloads new VERSION without re-sourcing profile.sh"
+    assert_contains "$hr_out" "UI=UI_V2_LOADED" "already-open shell hot-reloads cached lib/core/ui.sh"
+    assert_contains "$hr_out" "DET=DETECT_V2_LOADED" "already-open shell hot-reloads cached lib/providers/detect.sh"
+    assert_contains "$hr_out" "INPLACE_CHANGED=yes" "same-version in-place update invalidates release fingerprint via new directory inode"
+}
+
 # --- Run All ---
 
 test_syntax_all_scripts
@@ -543,6 +598,7 @@ test_config_precedence_and_safety
 test_installer_local
 test_installer_global_and_override
 test_ui_wrapping
+test_hot_reload_on_update
 
 printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]

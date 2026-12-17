@@ -37,13 +37,15 @@ EOF
 
 __copyet_create_require_detect() {
     local root="${COPYET_ROOT:-}"
-    if ! declare -F __copyet_detect_adopt_target >/dev/null 2>&1; then
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
+    if [ "${__COPYET_DETECT_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_detect_adopt_target >/dev/null 2>&1; then
         if [ ! -r "$root/lib/providers/detect.sh" ]; then
             __copyet_ui_err "Missing detection library: $root/lib/providers/detect.sh"
             return 1
         fi
         # shellcheck source=/dev/null
         source "$root/lib/providers/detect.sh" || return 1
+        __COPYET_DETECT_LOADED_KEY="$load_key"
     fi
     return 0
 }

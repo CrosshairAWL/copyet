@@ -4,13 +4,15 @@
 
 __copyet_runtime_conda_require_provider() {
     local root="${COPYET_ROOT:-}"
-    if ! declare -F __copyet_conda_provider_prepare >/dev/null 2>&1; then
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
+    if [ "${__COPYET_CONDA_PROV_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_conda_provider_prepare >/dev/null 2>&1; then
         if [ ! -r "$root/lib/providers/conda_provider.sh" ]; then
             __copyet_ui_err "Missing Conda provider library: $root/lib/providers/conda_provider.sh"
             return 1
         fi
         # shellcheck source=/dev/null
         source "$root/lib/providers/conda_provider.sh" || return 1
+        __COPYET_CONDA_PROV_LOADED_KEY="$load_key"
     fi
     return 0
 }

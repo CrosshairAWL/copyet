@@ -4,13 +4,15 @@
 
 __copyet_runtime_venv_require_provider() {
     local root="${COPYET_ROOT:-}"
-    if ! declare -F __copyet_python_provider_prepare >/dev/null 2>&1; then
+    local load_key="${__COPYET_ACTIVE_LOAD_KEY:-$root}"
+    if [ "${__COPYET_PY_PROV_LOADED_KEY:-}" != "$load_key" ] || ! declare -F __copyet_python_provider_prepare >/dev/null 2>&1; then
         if [ ! -r "$root/lib/providers/python_provider.sh" ]; then
             __copyet_ui_err "Missing Python provider library: $root/lib/providers/python_provider.sh"
             return 1
         fi
         # shellcheck source=/dev/null
         source "$root/lib/providers/python_provider.sh" || return 1
+        __COPYET_PY_PROV_LOADED_KEY="$load_key"
     fi
     return 0
 }
