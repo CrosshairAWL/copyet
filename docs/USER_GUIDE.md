@@ -20,6 +20,8 @@
 
 ## 1. Install, Upgrade, Rollback & Uninstall
 
+Run **`./bin/copyet-install`** with no arguments on a terminal (or `./bin/copyet-install menu`) for the interactive management wizard covering local/global `install`, `update`, `stage`, `activate`/`rollback`, and `uninstall`, or use CLI flags directly:
+
 ### Local Installation (Single OS User / Workstation / Personal Override)
 
 ```bash
@@ -39,31 +41,37 @@ pyet --version && pyet doctor
 ./bin/copyet-install uninstall --local --purge
 ```
 
-### Global Installation (Shared NFS / Stateless HPC Nodes)
+### Global Installation (Shared NFS / Stateless HPC Nodes — Non-Root First)
+
+Run as your software maintainer user **without `sudo`** (works cleanly on `root_squash` NFS where `root` cannot write to shared software trees). `--prefix /share/software` automatically resolves to `/share/software/copyet` (idempotent if `/copyet` is already at the end; pass `--exact-prefix` to keep a custom folder name verbatim):
 
 ```bash
-# First-time install (deploys releases/, current symlink, etc/, modules/, /etc/profile.d/copyet.sh)
-sudo ./bin/copyet-install install --global --prefix /opt/copyet
+# 1. First-time install onto shared NFS without sudo
+#    Deploys releases/, current, etc/copyet.conf, modules/core/, and saves
+#    /share/software/copyet/etc/profile.d-copyet.sh (non-root safe).
+./bin/copyet-install install --global --prefix /share/software
 
-# Zero-downtime staged upgrade + canary QA (active users stay on current release)
-sudo ./bin/copyet-install stage --global --prefix /opt/copyet
-source /opt/copyet/releases/v0.2.0/init/profile.sh
-pyet --version && pyet doctor
+# 2. One-time global shell hook activation (only this step needs root)
+#    In interactive mode, copyet-install prompts to escalate only this file copy;
+#    on production Warewulf clusters, push to live nodes (login, compute, OOD)
+#    and add to your Warewulf overlay/image for future reboots:
+sudo install -m 644 /share/software/copyet/etc/profile.d-copyet.sh /etc/profile.d/copyet.sh
 
-# Atomic cutover across login, compute, and interactive nodes (no image rebuild required)
-sudo ./bin/copyet-install activate --global --prefix /opt/copyet 0.2.0
+# 3. Zero-downtime staged upgrade + canary QA (100% non-root as maintainer)
+./bin/copyet-install stage --global --prefix /share/software/copyet
+source /share/software/copyet/releases/v0.2.0/init/profile.sh
+pyet --version && pyet doctor --all
 
-# One-shot upgrade shortcut (stage + activate)
-sudo ./bin/copyet-install update --global --prefix /opt/copyet
+# 4. Atomic cutover across login, compute, and interactive nodes (no image rebuild)
+./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
 
-# Instant rollback if needed
-sudo ./bin/copyet-install rollback --global --prefix /opt/copyet <prev-ver>
-
-# Uninstall (preserves etc/copyet.conf and modules/ unless --purge is passed)
-sudo ./bin/copyet-install uninstall --global --prefix /opt/copyet
+# One-shot upgrade, instant rollback, or uninstall (keeps etc/ & modules/ unless --purge)
+./bin/copyet-install update --global --prefix /share/software/copyet
+./bin/copyet-install rollback --global --prefix /share/software/copyet <prev-ver>
+./bin/copyet-install uninstall --global --prefix /share/software/copyet
 ```
 
-*(Use your cluster's shared NFS software directory as `--prefix`, e.g., `/share/software/copyet`.)*
+*(Pass `--profile-d none` if activating manually or via an Lmod modulefile instead of `/etc/profile.d`. If installing into a root-owned local directory such as `/opt/copyet`, run the installer with `sudo`.)*
 
 ---
 
@@ -397,12 +405,13 @@ pyet doctor --all
 
 Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 
-1. **Stage & canary before cutover**:
+1. **Stage & canary before cutover (100% non-root on `root_squash` NFS)**:
    ```bash
-   sudo ./bin/copyet-install stage --global --prefix /share/software/copyet
+   ./bin/copyet-install stage --global --prefix /share/software/copyet
    source /share/software/copyet/releases/v0.2.0/init/profile.sh && pyet doctor --all
-   sudo ./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
+   ./bin/copyet-install activate --global --prefix /share/software/copyet 0.2.0
    ```
+   *(For first-time Warewulf rollout, copy `/share/software/copyet/etc/profile.d-copyet.sh` to `/etc/profile.d/copyet.sh` (`chmod 644`) across live login, compute, and OOD nodes, then persist that same 5-line file in your Warewulf overlay or base image. Future upgrades never touch Warewulf.)*
 2. **Configure `<prefix>/etc/copyet.conf`**:
    - Set `COPYET_ADMIN_CONTACT` to your support contact.
    - Enable `COPYET_LIMITER_ENABLE=1` and `COPYET_LIMITER_CORES=4` to prevent oversubscription on login nodes.

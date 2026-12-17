@@ -280,22 +280,82 @@ test_installer_local() {
 # --- 6. copyet-install --global & local-over-global coexistence ---
 
 test_installer_global_and_override() {
-    local glob_prefix="$TMP_ROOT/global_prefix"
+    local shared_base="$TMP_ROOT/shared_sw"
+    local glob_prefix="${shared_base}/copyet"
     local glob_profile="$TMP_ROOT/etc_profile_d/copyet.sh"
     local loc_home="$TMP_ROOT/coexist_home"
     local loc_rc="$loc_home/.bashrc"
-    mkdir -p "$loc_home"
+    mkdir -p "$loc_home" "$shared_base"
 
-    "$REPO_ROOT/bin/copyet-install" install --global --prefix "$glob_prefix" --profile-d "$glob_profile" >/dev/null
-    assert_eq "$(readlink "$glob_prefix/current")" "releases/v${CUR_VER}" "global install sets current symlink"
+    # Passing parent dir (--prefix .../shared_sw) auto-appends /copyet
+    "$REPO_ROOT/bin/copyet-install" install --global --prefix "$shared_base" --profile-d "$glob_profile" >/dev/null
+    assert_eq "$(readlink "$glob_prefix/current")" "releases/v${CUR_VER}" "global install auto-appends /copyet and sets current symlink"
     if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global install initializes etc/copyet.conf"; else fail "missing global copyet.conf"; fi
+    if [ -f "$glob_prefix/etc/profile.d-copyet.sh" ]; then pass "global install saves profile.d template in etc/"; else fail "missing profile.d template"; fi
     if [ -d "$glob_prefix/modules/core" ]; then pass "global install creates modules/core"; else fail "missing modules/core"; fi
     if [ -f "$glob_profile" ]; then pass "global install writes profile.d shim"; else fail "missing profile.d shim"; fi
 
-    # Site config must NOT be overwritten on update
+    # Site config must NOT be overwritten on update (and passing .../copyet is idempotent, no /copyet/copyet)
     printf 'COPYET_ADMIN_CONTACT="custom@cluster.local"\n' > "$glob_prefix/etc/copyet.conf"
     "$REPO_ROOT/bin/copyet-install" update --global --prefix "$glob_prefix" >/dev/null
     assert_contains "$(cat "$glob_prefix/etc/copyet.conf")" "custom@cluster.local" "global update preserves site copyet.conf"
+    if [ ! -d "$glob_prefix/copyet" ]; then pass "global update with .../copyet does not double-append /copyet"; else fail "created nested copyet/copyet"; fi
+
+    # --exact-prefix installs verbatim without appending /copyet
+    local exact_dir="$TMP_ROOT/custom_exact_dir"
+    "$REPO_ROOT/bin/copyet-install" install --global --prefix "$exact_dir" --exact-prefix --profile-d none >/dev/null
+    assert_eq "$(readlink "$exact_dir/current")" "releases/v${CUR_VER}" "--exact-prefix installs verbatim without /copyet suffix"
+
+    # Non-root-first fallback when profile.d dir is not writable (simulates Maint + root_squash NFS)
+    local ro_profd_dir="$TMP_ROOT/ro_profile_d"
+    local ro_base="$TMP_ROOT/maint_nfs"
+    mkdir -p "$ro_profd_dir" "$ro_base"
+    chmod 555 "$ro_profd_dir"
+    local nonroot_out="" nonroot_rc=0
+    set +e
+    nonroot_out="$("$REPO_ROOT/bin/copyet-install" install --global --prefix "$ro_base" --profile-d "${ro_profd_dir}/copyet.sh" 2>&1)"
+    nonroot_rc=$?
+    set -e
+    chmod 755 "$ro_profd_dir"
+    assert_eq "$nonroot_rc" "0" "non-root global install succeeds when profile.d dir is unwritable"
+    assert_contains "$nonroot_out" "sudo install -m 644 ${ro_base}/copyet/etc/profile.d-copyet.sh ${ro_profd_dir}/copyet.sh" "non-root global install prints exact sudo handoff command"
+    if [ -f "${ro_base}/copyet/etc/profile.d-copyet.sh" ]; then pass "non-root global install saved staged profile.d template"; else fail "missing staged template"; fi
+
+    # Interactive menu: global install (template-only), exit, and purge Danger Zone cancel
+    local menu_base="$TMP_ROOT/menu_nfs"
+    mkdir -p "$menu_base"
+    local menu_inst_out=""
+    menu_inst_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="" "$REPO_ROOT/bin/copyet-install" menu <<EOF 2>&1
+2
+3
+${menu_base}
+1
+2
+EOF
+)"
+    assert_contains "$menu_inst_out" "| copyet-install v${CUR_VER} ---" "interactive menu shows bordered splash card"
+    assert_eq "$(readlink "${menu_base}/copyet/current")" "releases/v${CUR_VER}" "interactive menu global install deployed release"
+
+    local menu_purge_out=""
+    menu_purge_out="$(HOME="$loc_home" COPYET_GLOBAL_PREFIX="${menu_base}/copyet" "$REPO_ROOT/bin/copyet-install" menu <<'EOF' 2>&1
+2
+1
+5
+2
+y
+EOF
+)"
+    assert_contains "$menu_purge_out" "DANGER: Irreversible Purge" "interactive purge shows Danger Zone card"
+    assert_contains "$menu_purge_out" "Cancelled — nothing was removed." "typing 'y' instead of 'yes' cancels purge safely"
+    if [ -d "${menu_base}/copyet/modules" ]; then pass "cancelled purge preserved global modules"; else fail "cancelled purge deleted modules"; fi
+
+    local menu_exit_out="" menu_exit_rc=0
+    set +e
+    menu_exit_out="$(printf '0\n' | "$REPO_ROOT/bin/copyet-install" menu 2>&1)"
+    menu_exit_rc=$?
+    set -e
+    assert_eq "$menu_exit_rc" "0" "interactive menu (0) Exit returns 0 cleanly"
+    assert_contains "$menu_exit_out" "Exited." "interactive menu (0) Exit prints Exited"
 
     # Invalid version activation fails cleanly
     set +e

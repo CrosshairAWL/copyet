@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # copyet-install — Install, stage, activate, update, rollback, or uninstall copyet.
 # Supports local (single OS user) and global (shared NFS / stateless nodes) deployments.
+# Non-root first: writes into user/maintainer-writable prefixes without sudo,
+# escalating only the local /etc/profile.d shim step when needed and confirmed.
 
 set -euo pipefail
 
@@ -11,6 +13,14 @@ SRC_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 FENCE_START="# >>> copyet init >>>"
 FENCE_END="# <<< copyet init <<<"
 CLEANUP_PATHS=()
+INTERACTIVE_MODE=0
+
+# Reuse shared copyet UI helpers (colors, 72-col wrap, splash cards, Readline)
+if [ -r "$SRC_ROOT/lib/core/ui.sh" ]; then
+    # shellcheck source=/dev/null
+    source "$SRC_ROOT/lib/core/ui.sh"
+    __copyet_ui_init "auto"
+fi
 
 cleanup_tmp() {
     local p
@@ -27,20 +37,56 @@ trap cleanup_tmp EXIT
 # --- Helpers ---
 
 die() {
-    printf '| [ERR] %s\n' "$*" >&2
+    if declare -F __copyet_ui_err >/dev/null 2>&1; then
+        __copyet_ui_err "$*"
+    else
+        printf '| [ERR] %s\n' "$*" >&2
+    fi
     exit 1
 }
 
 info() {
-    printf '| %s\n' "$*"
+    if declare -F __copyet_ui_info >/dev/null 2>&1; then
+        __copyet_ui_info "$*"
+    else
+        printf '| %s\n' "$*"
+    fi
 }
 
 ok() {
-    printf '| [OK] %s\n' "$*"
+    if declare -F __copyet_ui_ok >/dev/null 2>&1; then
+        __copyet_ui_ok "$*"
+    else
+        printf '| [OK] %s\n' "$*"
+    fi
 }
 
 warn() {
-    printf '| [WARN] %s\n' "$*" >&2
+    if declare -F __copyet_ui_warn >/dev/null 2>&1; then
+        __copyet_ui_warn "$*"
+    else
+        printf '| [WARN] %s\n' "$*" >&2
+    fi
+}
+
+trim_str() {
+    local s="$1"
+    s="${s%$'\r'}"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
+expand_tilde() {
+    local p="$1"
+    local home_val="${HOME:-}"
+    if [ "$p" = "~" ]; then
+        printf '%s' "$home_val"
+    elif [[ "$p" == \~/* ]]; then
+        printf '%s/%s' "$home_val" "${p#\~/}"
+    else
+        printf '%s' "$p"
+    fi
 }
 
 read_src_version() {
@@ -70,7 +116,8 @@ normalize_version() {
 }
 
 normalize_prefix() {
-    local p="$1"
+    local p
+    p="$(expand_tilde "$1")"
     while [ "${#p}" -gt 1 ] && [ "${p: -1}" = "/" ]; do
         p="${p%/}"
     done
@@ -80,6 +127,53 @@ normalize_prefix() {
     printf '%s' "$p"
 }
 
+# For --global installs without --exact-prefix, automatically appends /copyet
+# when the path does not already end in /copyet (prevents colliding with e.g.
+# /share/software/modules/). Preserves pre-existing direct installs cleanly.
+resolve_global_prefix() {
+    local raw="$1"
+    local exact="${2:-0}"
+    local p=""
+    p="$(normalize_prefix "$raw")"
+
+    if [ "$exact" -eq 1 ]; then
+        printf '%s' "$p"
+        return 0
+    fi
+
+    if [ "$(basename -- "$p")" = "copyet" ]; then
+        printf '%s' "$p"
+        return 0
+    fi
+
+    # If the given directory already directly hosts a copyet install (and not a
+    # nested copyet/ subdir), keep it verbatim for seamless upgrades/uninstalls.
+    if [ ! -d "${p}/copyet" ] && { [ -d "${p}/releases" ] || [ -L "${p}/current" ] || [ -f "${p}/etc/copyet.conf" ]; }; then
+        printf '%s' "$p"
+        return 0
+    fi
+
+    printf '%s/copyet' "$p"
+}
+
+# Checks that the target prefix (or its nearest existing ancestor) is writable
+# by the current user before modifying any files.
+ensure_prefix_writable() {
+    local prefix="$1"
+    local probe="$prefix"
+    local parent=""
+
+    while [ ! -e "$probe" ]; do
+        parent="$(dirname -- "$probe")"
+        [ "$parent" = "$probe" ] && break
+        probe="$parent"
+    done
+
+    if [ ! -w "$probe" ]; then
+        die "No write permission to '${probe}' (target prefix: '${prefix}'). For a root-owned path, re-run with sudo; for shared root_squash NFS, run as the software maintainer user."
+    fi
+}
+
 usage() {
     local ver
     ver="$(read_src_version)"
@@ -87,9 +181,12 @@ usage() {
 | copyet-install v${ver}
 
 Usage:
+  copyet-install                                   Launch interactive menu (TTY)
+  copyet-install menu                              Launch interactive menu
   copyet-install <action> (--local | --global --prefix <dir>) [options] [version]
 
 Actions:
+  menu                   Interactive wizard for install, update, stage, activate, uninstall
   install                Deploy VERSION, init config/dirs, activate, install shell hook
   stage                  Deploy VERSION into releases/ without flipping current symlink
   activate <ver>         Atomically flip current -> releases/v<ver>
@@ -100,8 +197,9 @@ Actions:
 Options:
   --local                Target single OS user install (default: ~/.local/share/copyet)
   --global               Target shared/system install (requires --prefix <dir>)
-  --prefix <dir>         Installation prefix directory
-  --profile-d <path>     Override global profile.d shim path (default: /etc/profile.d/copyet.sh)
+  --prefix <dir>         Installation prefix (for --global, appends /copyet if missing)
+  --exact-prefix         Use --prefix verbatim without auto-appending /copyet
+  --profile-d <path>     Global shell hook path (default: /etc/profile.d/copyet.sh, or 'none')
   --bashrc <path>        Override local rc file path (default: ~/.bashrc)
   --purge                With uninstall: also remove copyet.conf and module directories
   -h, --help             Show this help message
@@ -137,7 +235,7 @@ deploy_release() {
         cp -R "$SRC_ROOT/share/." "$stage_tmp/share/"
     fi
 
-    # Ensure executables under bin/ have +x
+    # Ensure executables under bin/ have +x and dirs/files are group/world readable
     local f
     for f in "$stage_tmp/bin"/*; do
         if [ -f "$f" ]; then
@@ -179,21 +277,16 @@ atomic_flip_current() {
 
 # --- Shell Hook Management ---
 
-install_global_hook() {
+write_global_hook_template() {
     local prefix="$1"
-    local profile_d="$2"
-    local profile_dir
-    profile_dir="$(dirname -- "$profile_d")"
-
-    if [ ! -d "$profile_dir" ]; then
-        mkdir -p "$profile_dir" 2>/dev/null || die "Cannot create directory $profile_dir (try sudo or --profile-d)"
-    fi
-    if [ ! -w "$profile_dir" ]; then
-        die "No write permission to $profile_dir (try sudo or --profile-d)"
-    fi
+    local dest="$2"
+    local dest_dir
+    dest_dir="$(dirname -- "$dest")"
+    mkdir -p "$dest_dir"
 
     local tmp_hook
-    tmp_hook="$(mktemp "${profile_dir}/.copyet.sh.tmp.XXXXXX")"
+    tmp_hook="$(mktemp "${dest_dir}/.profile.d-copyet.tmp.XXXXXX")"
+    CLEANUP_PATHS+=("$tmp_hook")
     cat > "$tmp_hook" <<EOF
 # Managed by copyet-install (global)
 [ -n "\${BASH_VERSION:-}" ] || return 0
@@ -203,15 +296,109 @@ if [ -r "${prefix}/current/init/profile.sh" ]; then
 fi
 EOF
     chmod 644 "$tmp_hook"
-    mv -f "$tmp_hook" "$profile_d"
+    mv -f "$tmp_hook" "$dest"
+}
+
+# Non-root-first global hook installation:
+# 1. Always saves <prefix>/etc/profile.d-copyet.sh owned by the installer user.
+# 2. If target profile_d is 'none', skips installing a system hook cleanly.
+# 3. If target dir is writable, writes directly without sudo.
+# 4. If target dir is NOT writable (e.g. Maint on root_squash NFS), optionally
+#    offers targeted `sudo install -m 644` (interactive TTY) or prints the exact
+#    1-line handoff command for root / S-LS / Warewulf without failing the install.
+install_global_hook() {
+    local prefix="$1"
+    local profile_d="$2"
+    local template_hook="${prefix}/etc/profile.d-copyet.sh"
+
+    write_global_hook_template "$prefix" "$template_hook"
+
+    if [ "$profile_d" = "none" ] || [ -z "$profile_d" ]; then
+        info "Skipped global shell hook (--profile-d none). Saved template: ${template_hook}"
+        info "To activate in a shell: source ${prefix}/current/init/profile.sh"
+        return 0
+    fi
+
+    if [ "$profile_d" = "$template_hook" ]; then
+        ok "Saved global shell hook template: ${template_hook}"
+        info "Activate globally (as root / S-LS): sudo install -m 644 ${template_hook} /etc/profile.d/copyet.sh"
+        info "Test right now (no root): source ${prefix}/current/init/profile.sh"
+        return 0
+    fi
+
+    local profile_dir
+    profile_dir="$(dirname -- "$profile_d")"
+    local writable=0
+    if [ -d "$profile_dir" ]; then
+        [ -w "$profile_dir" ] && writable=1
+    elif mkdir -p "$profile_dir" 2>/dev/null; then
+        [ -w "$profile_dir" ] && writable=1
+    fi
+
+    if [ "$writable" -eq 1 ]; then
+        local tmp_hook
+        tmp_hook="$(mktemp "${profile_dir}/.copyet.sh.tmp.XXXXXX")"
+        CLEANUP_PATHS+=("$tmp_hook")
+        cp "$template_hook" "$tmp_hook"
+        chmod 644 "$tmp_hook"
+        mv -f "$tmp_hook" "$profile_d"
+        ok "Installed global shell hook: ${profile_d}"
+        return 0
+    fi
+
+    # Non-writable target (e.g. /etc/profile.d as non-root Maint): offer targeted sudo
+    warn "No write permission to '${profile_dir}'; saved template at: ${template_hook}"
+    if [ "$INTERACTIVE_MODE" -eq 1 ] && [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+        printf '\n'
+        if __copyet_ui_confirm "Escalate with 'sudo' to install ${profile_d} now?" "n"; then
+            if sudo mkdir -p "$profile_dir" && sudo install -m 644 "$template_hook" "$profile_d"; then
+                ok "Installed global shell hook via sudo: ${profile_d}"
+                return 0
+            else
+                warn "sudo installation of '${profile_d}' failed; copyet itself is installed under ${prefix}."
+            fi
+        fi
+    fi
+
+    printf '\n'
+    info "To activate globally (as root / S-LS, and add to Warewulf overlay/image):"
+    info "  sudo install -m 644 ${template_hook} ${profile_d}"
+    info "To test right now in this shell (no root needed):"
+    info "  source ${prefix}/current/init/profile.sh"
+    return 0
 }
 
 remove_global_hook() {
     local profile_d="$1"
-    if [ -e "$profile_d" ] || [ -L "$profile_d" ]; then
-        rm -f "$profile_d" || die "Cannot remove $profile_d (try sudo or --profile-d)"
-        ok "Removed shell hook: $profile_d"
+    if [ "$profile_d" = "none" ] || [ -z "$profile_d" ]; then
+        return 0
     fi
+    if [ ! -e "$profile_d" ] && [ ! -L "$profile_d" ]; then
+        return 0
+    fi
+
+    local profile_dir
+    profile_dir="$(dirname -- "$profile_d")"
+    if [ -w "$profile_dir" ]; then
+        rm -f "$profile_d"
+        ok "Removed shell hook: $profile_d"
+        return 0
+    fi
+
+    warn "No write permission to remove shell hook: ${profile_d}"
+    if [ "$INTERACTIVE_MODE" -eq 1 ] && [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+        printf '\n'
+        if __copyet_ui_confirm "Escalate with 'sudo rm -f' to remove ${profile_d} now?" "n"; then
+            if sudo rm -f "$profile_d"; then
+                ok "Removed shell hook via sudo: ${profile_d}"
+                return 0
+            else
+                warn "sudo removal failed; remove it manually as root:"
+            fi
+        fi
+    fi
+    info "Remove manually as root / S-LS:"
+    info "  sudo rm -f ${profile_d}"
 }
 
 strip_fenced_block() {
@@ -294,6 +481,8 @@ do_install() {
     local ver
     ver="$(read_src_version)"
 
+    ensure_prefix_writable "$prefix"
+
     if [ "$mode" = "global" ]; then
         local releases_dir="${prefix}/releases"
         info "Installing copyet v${ver} (global) into ${prefix}"
@@ -309,9 +498,8 @@ do_install() {
             ok "Initialized site config: ${prefix}/etc/copyet.conf"
         fi
 
-        install_global_hook "$prefix" "$profile_d"
-        ok "Installed global shell hook: ${profile_d}"
         ok "Active release: ${prefix}/current -> releases/v${ver}"
+        install_global_hook "$prefix" "$profile_d"
     else
         local app_dir="${prefix}/app"
         local releases_dir="${app_dir}/releases"
@@ -334,6 +522,8 @@ do_stage() {
     local prefix="$2"
     local ver releases_dir
     ver="$(read_src_version)"
+
+    ensure_prefix_writable "$prefix"
 
     if [ "$mode" = "global" ]; then
         releases_dir="${prefix}/releases"
@@ -358,6 +548,8 @@ do_activate() {
     local prefix="$3"
     local target_ver="$4"
     local ver link_parent releases_dir
+
+    ensure_prefix_writable "$prefix"
 
     ver="$(normalize_version "$target_ver")"
     if [ "$mode" = "global" ]; then
@@ -393,6 +585,10 @@ do_uninstall() {
     local bashrc="$4"
     local purge="$5"
 
+    if [ -e "$prefix" ]; then
+        ensure_prefix_writable "$prefix"
+    fi
+
     if [ "$mode" = "global" ]; then
         info "Uninstalling copyet (global) from ${prefix}"
         remove_global_hook "$profile_d"
@@ -427,10 +623,366 @@ do_uninstall() {
     fi
 }
 
+# --- Interactive Management Menu ---
+
+detect_existing_global_prefix() {
+    local cand=""
+    local candidates=()
+    [ -n "${COPYET_GLOBAL_PREFIX:-}" ] && candidates+=("$COPYET_GLOBAL_PREFIX")
+    candidates+=("/share/software/copyet" "/opt/copyet")
+
+    for cand in "${candidates[@]}"; do
+        [ -n "$cand" ] || continue
+        if [ -d "${cand}/releases" ] || [ -L "${cand}/current" ]; then
+            printf '%s' "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+current_installed_ver() {
+    local mode="$1"
+    local prefix="$2"
+    local cur_link=""
+    if [ "$mode" = "global" ]; then
+        cur_link="${prefix}/current"
+    else
+        cur_link="${prefix}/app/current"
+    fi
+    if [ -L "$cur_link" ]; then
+        local target=""
+        target="$(readlink "$cur_link" 2>/dev/null || true)"
+        target="${target##*/}"
+        printf '%s' "$target"
+    fi
+}
+
+interactive_pick_release_version() {
+    local mode="$1"
+    local prefix="$2"
+    local releases_dir="" cur_ver=""
+    if [ "$mode" = "global" ]; then
+        releases_dir="${prefix}/releases"
+    else
+        releases_dir="${prefix}/app/releases"
+    fi
+    cur_ver="$(current_installed_ver "$mode" "$prefix")"
+
+    if [ ! -d "$releases_dir" ]; then
+        die "No releases directory found at '${releases_dir}'. Run 'install' or 'stage' first."
+    fi
+
+    local versions=() d="" base=""
+    for d in "${releases_dir}"/v*; do
+        [ -d "$d" ] || continue
+        base="$(basename -- "$d")"
+        versions+=("$base")
+    done
+
+    if [ "${#versions[@]}" -eq 0 ]; then
+        die "No releases found under '${releases_dir}'."
+    fi
+
+    printf '\n'
+    __copyet_ui_header "Installed releases (${releases_dir}):"
+    local idx=0 lbl=""
+    for idx in "${!versions[@]}"; do
+        lbl="${versions[$idx]}"
+        if [ -n "$cur_ver" ] && [ "$lbl" = "$cur_ver" ]; then
+            lbl="${lbl}  ${__COPYET_C_GREEN:-}(current)${__COPYET_C_RESET:-}"
+        fi
+        info "($((idx + 1))) ${lbl}"
+    done
+    info "(0) Cancel"
+
+    printf '\n'
+    local sel=""
+    __copyet_ui_prompt "Select release [0-${#versions[@]}]: "
+    IFS= read -r sel || return 10
+    sel="$(trim_str "$sel")"
+    case "$sel" in
+        0|cancel|exit|quit|"")
+            info "Cancelled."
+            return 10
+            ;;
+    esac
+
+    if [[ ! "$sel" =~ ^[0-9]+$ ]] || [ "$sel" -lt 1 ] || [ "$sel" -gt "${#versions[@]}" ]; then
+        die "Invalid release selection: '${sel}'"
+    fi
+
+    PICKED_RELEASE_VER="${versions[$((sel - 1))]}"
+    return 0
+}
+
+run_interactive_menu() {
+    local ver="" mode="" prefix="" profile_d="${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}"
+    local bashrc="${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}"
+    local scope_sel="" act_sel=""
+
+    INTERACTIVE_MODE=1
+    ver="$(read_src_version)"
+
+    [ -t 1 ] && printf '\n'
+    __copyet_ui_box "copyet-install v${ver}" \
+        "Install, update, stage, roll back, or uninstall copyet" \
+        "for a single user (--local) or shared cluster (--global)."
+
+    # 1. Scope
+    printf '\n'
+    info "Select installation scope:"
+    info "(1) Local   (single OS user — ~/.local/share/copyet)"
+    info "(2) Global  (shared NFS / system — e.g. /share/software/copyet)"
+    info "(0) Exit"
+    printf '\n'
+    __copyet_ui_prompt "Select scope [0-2]: "
+    IFS= read -r scope_sel || { [ -t 1 ] && printf '\n'; return 0; }
+    scope_sel="$(trim_str "$scope_sel")"
+
+    case "$scope_sel" in
+        0|exit|quit|"")
+            info "Exited."
+            [ -t 1 ] && printf '\n'
+            return 0
+            ;;
+        1|local)
+            mode="local"
+            prefix="$(normalize_prefix "${HOME}/.local/share/copyet")"
+            ;;
+        2|global)
+            mode="global"
+            local detected_glob="" p_sel="" custom_p=""
+            detected_glob="$(detect_existing_global_prefix || true)"
+
+            printf '\n'
+            info "Select global installation prefix:"
+            if [ -n "$detected_glob" ]; then
+                info "(1) Detected existing: ${detected_glob}"
+                info "(2) Custom path (auto-appends /copyet if not already at the end)"
+                info "(0) Exit"
+                printf '\n'
+                __copyet_ui_prompt "Select prefix [0-2] (default 1): "
+                IFS= read -r p_sel || { [ -t 1 ] && printf '\n'; return 0; }
+                p_sel="$(trim_str "$p_sel")"
+                [ -n "$p_sel" ] || p_sel="1"
+                case "$p_sel" in
+                    0|exit|quit)
+                        info "Exited."
+                        [ -t 1 ] && printf '\n'
+                        return 0
+                        ;;
+                    1)
+                        prefix="$(resolve_global_prefix "$detected_glob" 0)"
+                        ;;
+                    2)
+                        printf '\n'
+                        __copyet_ui_read custom_p "Global prefix path (e.g. /share/software or /opt/copyet): " 1 || return 0
+                        custom_p="$(trim_str "$custom_p")"
+                        if [ -z "$custom_p" ]; then
+                            info "Cancelled."
+                            [ -t 1 ] && printf '\n'
+                            return 0
+                        fi
+                        prefix="$(resolve_global_prefix "$custom_p" 0)"
+                        ;;
+                    *)
+                        die "Invalid prefix selection: '${p_sel}'"
+                        ;;
+                esac
+            else
+                info "(1) Shared NFS default: /share/software/copyet"
+                info "(2) System default:     /opt/copyet"
+                info "(3) Custom path (auto-appends /copyet if not already at the end)"
+                info "(0) Exit"
+                printf '\n'
+                __copyet_ui_prompt "Select prefix [0-3]: "
+                IFS= read -r p_sel || { [ -t 1 ] && printf '\n'; return 0; }
+                p_sel="$(trim_str "$p_sel")"
+                case "$p_sel" in
+                    0|exit|quit|"")
+                        info "Exited."
+                        [ -t 1 ] && printf '\n'
+                        return 0
+                        ;;
+                    1) prefix="/share/software/copyet" ;;
+                    2) prefix="/opt/copyet" ;;
+                    3)
+                        printf '\n'
+                        __copyet_ui_read custom_p "Global prefix path (e.g. /share/software or /opt/copyet): " 1 || return 0
+                        custom_p="$(trim_str "$custom_p")"
+                        if [ -z "$custom_p" ]; then
+                            info "Cancelled."
+                            [ -t 1 ] && printf '\n'
+                            return 0
+                        fi
+                        prefix="$(resolve_global_prefix "$custom_p" 0)"
+                        ;;
+                    *)
+                        die "Invalid prefix selection: '${p_sel}'"
+                        ;;
+                esac
+            fi
+            info "Resolved target prefix: ${prefix}"
+            ;;
+        *)
+            die "Invalid scope selection: '${scope_sel}'"
+            ;;
+    esac
+
+    # 2. Action menu
+    local cur_ver=""
+    cur_ver="$(current_installed_ver "$mode" "$prefix")"
+    printf '\n'
+    if [ -n "$cur_ver" ]; then
+        __copyet_ui_header "Target: ${mode} (${prefix}) — active: ${cur_ver}"
+    else
+        __copyet_ui_header "Target: ${mode} (${prefix}) — not installed yet"
+    fi
+    info "(1) install    Deploy v${ver}, init config/dirs, activate & hook"
+    info "(2) update     Stage v${ver} and activate atomically (keeps data)"
+    info "(3) stage      Deploy v${ver} into releases/ (keep current)"
+    info "(4) activate   Switch or roll back current to an installed release"
+    info "(5) uninstall  Remove releases & shell hook (optionally purge)"
+    info "(0) Exit"
+    printf '\n'
+    __copyet_ui_prompt "Select action [0-5]: "
+    IFS= read -r act_sel || { [ -t 1 ] && printf '\n'; return 0; }
+    act_sel="$(trim_str "$act_sel")"
+
+    case "$act_sel" in
+        0|exit|quit|"")
+            info "Exited."
+            [ -t 1 ] && printf '\n'
+            return 0
+            ;;
+        1|install)
+            if [ "$mode" = "global" ]; then
+                printf '\n'
+                info "Global shell hook (profile.d) option:"
+                info "(1) Standard: ${profile_d} (non-root first; prompts sudo if needed)"
+                info "(2) Template only: ${prefix}/etc/profile.d-copyet.sh (for S-LS/Warewulf)"
+                info "(3) Custom profile.d path"
+                info "(4) Skip shell hook (manual source or Lmod module)"
+                info "(0) Cancel"
+                printf '\n'
+                local hook_sel="" custom_hook=""
+                __copyet_ui_prompt "Select hook [0-4] (default 1): "
+                IFS= read -r hook_sel || { [ -t 1 ] && printf '\n'; return 0; }
+                hook_sel="$(trim_str "$hook_sel")"
+                [ -n "$hook_sel" ] || hook_sel="1"
+                case "$hook_sel" in
+                    0|cancel|exit|quit)
+                        info "Cancelled."
+                        [ -t 1 ] && printf '\n'
+                        return 0
+                        ;;
+                    1) ;;
+                    2) profile_d="${prefix}/etc/profile.d-copyet.sh" ;;
+                    3)
+                        printf '\n'
+                        __copyet_ui_read custom_hook "Custom profile.d file path: " 1 || return 0
+                        custom_hook="$(trim_str "$custom_hook")"
+                        if [ -z "$custom_hook" ]; then
+                            info "Cancelled."
+                            [ -t 1 ] && printf '\n'
+                            return 0
+                        fi
+                        profile_d="$(expand_tilde "$custom_hook")"
+                        ;;
+                    4) profile_d="none" ;;
+                    *) die "Invalid shell hook selection: '${hook_sel}'" ;;
+                esac
+            fi
+            printf '\n'
+            do_install "$mode" "$prefix" "$profile_d" "$bashrc"
+            ;;
+        2|update)
+            printf '\n'
+            do_update "$mode" "$prefix"
+            ;;
+        3|stage)
+            printf '\n'
+            do_stage "$mode" "$prefix"
+            ;;
+        4|activate|rollback)
+            local pick_rc=0
+            PICKED_RELEASE_VER=""
+            interactive_pick_release_version "$mode" "$prefix" || pick_rc=$?
+            if [ "$pick_rc" -eq 10 ]; then
+                [ -t 1 ] && printf '\n'
+                return 0
+            fi
+            printf '\n'
+            do_activate "activate" "$mode" "$prefix" "$PICKED_RELEASE_VER"
+            ;;
+        5|uninstall)
+            printf '\n'
+            info "Select uninstall mode for ${prefix}:"
+            info "(1) Standard uninstall  (remove releases & hook; keep config & modules)"
+            info "(2) Purge uninstall     (remove releases, hook, config AND modules)"
+            info "(0) Cancel"
+            printf '\n'
+            local u_sel="" purge_flag=0
+            __copyet_ui_prompt "Select [0-2] (default 0): "
+            IFS= read -r u_sel || { [ -t 1 ] && printf '\n'; return 0; }
+            u_sel="$(trim_str "$u_sel")"
+            [ -n "$u_sel" ] || u_sel="0"
+            case "$u_sel" in
+                0|cancel|exit|quit)
+                    info "Cancelled."
+                    [ -t 1 ] && printf '\n'
+                    return 0
+                    ;;
+                1)
+                    purge_flag=0
+                    ;;
+                2)
+                    local c_red="${__COPYET_C_BOLD:-}${__COPYET_C_RED:-}"
+                    local c_rst="${__COPYET_C_RESET:-}"
+                    printf '\n'
+                    __copyet_ui_box "${c_red}DANGER: Irreversible Purge${c_rst}" \
+                        "${c_red}This will permanently delete:${c_rst}" \
+                        "  Releases : ${prefix} (app/releases)" \
+                        "  Modules  : ${prefix}/modules" \
+                        "  Config   : copyet.conf" \
+                        "${c_red}This action CANNOT be undone.${c_rst}"
+                    printf '\n'
+                    local danger_reply=""
+                    __copyet_ui_prompt "Type 'yes' to confirm purge (Enter to cancel): "
+                    IFS= read -r danger_reply || danger_reply=""
+                    danger_reply="$(trim_str "$danger_reply")"
+                    if [ "$danger_reply" != "yes" ]; then
+                        info "Cancelled — nothing was removed."
+                        [ -t 1 ] && printf '\n'
+                        return 0
+                    fi
+                    purge_flag=1
+                    ;;
+                *)
+                    die "Invalid uninstall selection: '${u_sel}'"
+                    ;;
+            esac
+            printf '\n'
+            do_uninstall "$mode" "$prefix" "$profile_d" "$bashrc" "$purge_flag"
+            ;;
+        *)
+            die "Invalid action selection: '${act_sel}'"
+            ;;
+    esac
+
+    [ -t 1 ] && printf '\n'
+    return 0
+}
+
 # --- Main CLI Parser ---
 
 main() {
     if [ "$#" -eq 0 ]; then
+        if [ -t 0 ] && [ -t 1 ]; then
+            run_interactive_menu
+            exit 0
+        fi
         usage
         exit 0
     fi
@@ -438,6 +990,7 @@ main() {
     local action=""
     local mode=""
     local prefix=""
+    local exact_prefix=0
     local profile_d="${COPYET_INSTALL_PROFILE_D:-/etc/profile.d/copyet.sh}"
     local bashrc="${COPYET_INSTALL_BASHRC:-${HOME}/.bashrc}"
     local purge=0
@@ -450,6 +1003,10 @@ main() {
             ;;
         -v|--version|version)
             printf 'copyet-install v%s\n' "$(read_src_version)"
+            exit 0
+            ;;
+        menu|-i|--interactive)
+            run_interactive_menu
             exit 0
             ;;
         install|stage|activate|rollback|update|uninstall)
@@ -482,10 +1039,18 @@ main() {
                 prefix="${1#--prefix=}"
                 shift
                 ;;
+            --exact-prefix)
+                exact_prefix=1
+                shift
+                ;;
             --profile-d)
                 [ "$#" -ge 2 ] || die "--profile-d requires a file path argument"
                 profile_d="$2"
                 shift 2
+                ;;
+            --profile-d=*)
+                profile_d="${1#--profile-d=}"
+                shift
                 ;;
             --bashrc)
                 [ "$#" -ge 2 ] || die "--bashrc requires a file path argument"
@@ -518,13 +1083,18 @@ main() {
 
     if [ "$mode" = "global" ]; then
         [ -n "$prefix" ] || die "--global requires --prefix <dir>"
+        local resolved_prefix=""
+        resolved_prefix="$(resolve_global_prefix "$prefix" "$exact_prefix")"
+        if [ "$resolved_prefix" != "$(normalize_prefix "$prefix")" ]; then
+            info "Auto-resolved global prefix: ${resolved_prefix}"
+        fi
+        prefix="$resolved_prefix"
     else
         if [ -z "$prefix" ]; then
             prefix="${HOME}/.local/share/copyet"
         fi
+        prefix="$(normalize_prefix "$prefix")"
     fi
-
-    prefix="$(normalize_prefix "$prefix")"
 
     if [ "$purge" -eq 1 ] && [ "$action" != "uninstall" ]; then
         die "--purge is only valid with 'uninstall'"
