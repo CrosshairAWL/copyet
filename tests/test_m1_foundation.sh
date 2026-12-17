@@ -288,12 +288,26 @@ test_installer_global_and_override() {
     mkdir -p "$loc_home" "$shared_base"
 
     # Passing parent dir (--prefix .../shared_sw) auto-appends /copyet
-    "$REPO_ROOT/bin/copyet-install" install --global --prefix "$shared_base" --profile-d "$glob_profile" >/dev/null
+    # Run under restrictive umask 077 to verify global dirs/files remain world-readable
+    (umask 077 && "$REPO_ROOT/bin/copyet-install" install --global --prefix "$shared_base" --profile-d "$glob_profile" >/dev/null)
     assert_eq "$(readlink "$glob_prefix/current")" "releases/v${CUR_VER}" "global install auto-appends /copyet and sets current symlink"
     if [ -f "$glob_prefix/etc/copyet.conf" ]; then pass "global install initializes etc/copyet.conf"; else fail "missing global copyet.conf"; fi
     if [ -f "$glob_prefix/etc/profile.d-copyet.sh" ]; then pass "global install saves profile.d template in etc/"; else fail "missing profile.d template"; fi
     if [ -d "$glob_prefix/modules/core" ]; then pass "global install creates modules/core"; else fail "missing modules/core"; fi
     if [ -f "$glob_profile" ]; then pass "global install writes profile.d shim"; else fail "missing profile.d shim"; fi
+
+    # Verify world-readable/traversable permissions on global release and config (even under umask 077)
+    local rel_mode="" prof_mode="" pyet_run_mode="" conf_mode="" shim_mode=""
+    rel_mode="$(stat -c '%a' "$glob_prefix/releases/v${CUR_VER}")"
+    prof_mode="$(stat -c '%a' "$glob_prefix/releases/v${CUR_VER}/init/profile.sh")"
+    pyet_run_mode="$(stat -c '%a' "$glob_prefix/releases/v${CUR_VER}/bin/pyet-run")"
+    conf_mode="$(stat -c '%a' "$glob_prefix/etc/copyet.conf")"
+    shim_mode="$(stat -c '%a' "$glob_prefix/releases/v${CUR_VER}/share/container-shims/exit-shim.sh")"
+    if [ $(( 8#${rel_mode} & 8#005 )) -eq 5 ]; then pass "global release dir is world-traversable (${rel_mode})"; else fail "global release dir not world-traversable (${rel_mode})"; fi
+    if [ $(( 8#${prof_mode} & 8#004 )) -eq 4 ]; then pass "global profile.sh is world-readable (${prof_mode})"; else fail "global profile.sh not world-readable (${prof_mode})"; fi
+    if [ $(( 8#${pyet_run_mode} & 8#005 )) -eq 5 ]; then pass "global pyet-run is world-executable (${pyet_run_mode})"; else fail "global pyet-run not world-executable (${pyet_run_mode})"; fi
+    if [ $(( 8#${conf_mode} & 8#004 )) -eq 4 ]; then pass "global copyet.conf is world-readable (${conf_mode})"; else fail "global copyet.conf not world-readable (${conf_mode})"; fi
+    if [ $(( 8#${shim_mode} & 8#005 )) -eq 5 ]; then pass "global exit-shim.sh is world-executable (${shim_mode})"; else fail "global exit-shim.sh not world-executable (${shim_mode})"; fi
 
     # Site config must NOT be overwritten on update (and passing .../copyet is idempotent, no /copyet/copyet)
     printf 'COPYET_ADMIN_CONTACT="custom@cluster.local"\n' > "$glob_prefix/etc/copyet.conf"

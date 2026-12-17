@@ -212,10 +212,14 @@ EOF
 deploy_release() {
     local releases_dir="$1"
     local ver="$2"
+    local mode="${3:-local}"
     local target_dir="${releases_dir}/v${ver}"
     local stage_tmp=""
 
     mkdir -p "$releases_dir"
+    if [ "$mode" = "global" ]; then
+        chmod a+rX "$releases_dir"
+    fi
     stage_tmp="$(mktemp -d "${releases_dir}/.v${ver}.tmp.XXXXXX")"
     CLEANUP_PATHS+=("$stage_tmp")
 
@@ -235,13 +239,18 @@ deploy_release() {
         cp -R "$SRC_ROOT/share/." "$stage_tmp/share/"
     fi
 
-    # Ensure executables under bin/ have +x and dirs/files are group/world readable
+    # Ensure executables under bin/ and container shims have +x
     local f
-    for f in "$stage_tmp/bin"/*; do
+    for f in "$stage_tmp/bin"/* "$stage_tmp/share/container-shims"/*.sh; do
         if [ -f "$f" ]; then
             chmod 755 "$f"
         fi
     done
+
+    # mktemp -d creates 0700; make global releases readable/traversable by all OS users
+    if [ "$mode" = "global" ]; then
+        chmod -R a+rX "$stage_tmp"
+    fi
 
     # Replace existing release dir for same version if re-staging (e.g. -dev builds)
     if [ -d "$target_dir" ]; then
@@ -486,15 +495,17 @@ do_install() {
     if [ "$mode" = "global" ]; then
         local releases_dir="${prefix}/releases"
         info "Installing copyet v${ver} (global) into ${prefix}"
-        mkdir -p "$prefix" "${prefix}/etc" "${prefix}/modules/core" "${prefix}/envs" "${prefix}/images"
+        mkdir -p "$prefix" "$releases_dir" "${prefix}/etc" "${prefix}/modules/core" "${prefix}/envs" "${prefix}/images"
+        chmod a+rX "$prefix" "$releases_dir" "${prefix}/etc" "${prefix}/modules" "${prefix}/modules/core" "${prefix}/envs" "${prefix}/images"
 
-        deploy_release "$releases_dir" "$ver"
+        deploy_release "$releases_dir" "$ver" "global"
         atomic_flip_current "$prefix" "$releases_dir" "$ver"
 
         if [ -e "${prefix}/etc/copyet.conf" ]; then
             info "Preserved existing site config: ${prefix}/etc/copyet.conf"
         elif [ -r "$SRC_ROOT/etc/copyet.conf.example" ]; then
             cp "$SRC_ROOT/etc/copyet.conf.example" "${prefix}/etc/copyet.conf"
+            chmod 644 "${prefix}/etc/copyet.conf"
             ok "Initialized site config: ${prefix}/etc/copyet.conf"
         fi
 
@@ -507,7 +518,7 @@ do_install() {
         info "Installing copyet v${ver} (local) into ${prefix}"
         mkdir -p "$app_dir" "${prefix}/modules" "${prefix}/modules-byadmin" "$config_dir"
 
-        deploy_release "$releases_dir" "$ver"
+        deploy_release "$releases_dir" "$ver" "local"
         atomic_flip_current "$app_dir" "$releases_dir" "$ver"
         install_local_hook "$app_dir" "$bashrc"
 
@@ -532,7 +543,7 @@ do_stage() {
     fi
 
     info "Staging copyet v${ver} (${mode}) into ${releases_dir}/v${ver}"
-    deploy_release "$releases_dir" "$ver"
+    deploy_release "$releases_dir" "$ver" "$mode"
     ok "Staged release v${ver} (current symlink unchanged)"
     local activate_hint="copyet-install activate --${mode}"
     if [ "$mode" = "global" ]; then
