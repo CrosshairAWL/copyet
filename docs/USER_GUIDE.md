@@ -59,11 +59,11 @@ sudo install -m 644 /shared/apps/copyet/etc/profile.d-copyet.sh /etc/profile.d/c
 
 # 3. Zero-downtime staged upgrade + canary QA (100% non-root)
 ./bin/copyet-setup stage --global --prefix /shared/apps/copyet
-source /shared/apps/copyet/releases/v0.3.0/init/profile.sh
+source /shared/apps/copyet/releases/v0.4.0/init/profile.sh
 pyet --version && pyet doctor --all
 
 # 4. Atomic cutover across login, compute, and interactive nodes (no image rebuild)
-./bin/copyet-setup activate --global --prefix /shared/apps/copyet 0.3.0
+./bin/copyet-setup activate --global --prefix /shared/apps/copyet 0.4.0
 
 # One-shot upgrade, instant rollback, or uninstall (keeps etc/ & modules/ unless --purge)
 ./bin/copyet-setup update --global --prefix /shared/apps/copyet
@@ -408,8 +408,8 @@ Recommended checklist for HPC cluster admins deploying globally on shared NFS:
 1. **Stage & canary before cutover (100% non-root on `root_squash` NFS)**:
    ```bash
    ./bin/copyet-setup stage --global --prefix /shared/apps/copyet
-   source /shared/apps/copyet/releases/v0.3.0/init/profile.sh && pyet doctor --all
-   ./bin/copyet-setup activate --global --prefix /shared/apps/copyet 0.3.0
+   source /shared/apps/copyet/releases/v0.4.0/init/profile.sh && pyet doctor --all
+   ./bin/copyet-setup activate --global --prefix /shared/apps/copyet 0.4.0
    ```
    *(For first-time stateless cluster rollout, copy `/shared/apps/copyet/etc/profile.d-copyet.sh` to `/etc/profile.d/copyet.sh` (`chmod 644`) across live login, compute, and OOD nodes, then persist that same 5-line file in your node provisioning overlay or base image. Future upgrades never require image rebuilds.)*
 2. **Configure `<prefix>/etc/copyet.conf`**:

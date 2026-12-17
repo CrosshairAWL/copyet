@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+Automatic release hot-reload for open terminals, directory-browse adopt picker, fast NFS adopt scanning, `copyet-setup` lifecycle CLI rename, and global permission fixes.
+
 ### Added
 - Automatic release hot-reload (`init/profile.sh`, `init/completion.bash`, `lib/core/dispatch.sh`, `lib/commands/`, `lib/runtimes/`): fingerprints the resolved `$COPYET_ROOT` release (`device:inode`) on each command so already-open SSH/OOD/VS Code shells automatically refresh cached core, provider, runtime, and completion scripts after `copyet-setup update`, `activate`, or `rollback` without restarting the terminal.
 - `pyet create` adopt directory browsing: entering a folder path (instead of a direct `.sif` file or env directory) now scans 1 level deep and shows a numbered picker of unmanaged container images or Python environments inside it (and includes `<global-prefix>/envs` and `<global-prefix>/images` when `--global` is active).

@@ -4,7 +4,7 @@
 
 It wraps your environments and container images in simple declarative `.copyet` modules, so you can create, switch, and cleanly unload them with one consistent interface—using either `copyet` or its short alias **`pyet`**.
 
-`v0.3.0` · [MIT License](LICENSE) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md)
+`v0.4.0` · [MIT License](LICENSE) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md)
 
 ---
 

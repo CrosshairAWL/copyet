@@ -109,9 +109,9 @@ Command: `./bin/copyet-setup install --global --prefix /shared/apps` *(auto-appe
 
 ```text
 <prefix>/
-├── current -> releases/v0.3.0      # Atomic symlink for upgrades & rollbacks across nodes
+├── current -> releases/v0.4.0      # Atomic symlink for upgrades & rollbacks across nodes
 ├── releases/
-│   └── v0.3.0/                     # Immutable release (bin/, init/, lib/, share/)
+│   └── v0.4.0/                     # Immutable release (bin/, init/, lib/, share/)
 ├── etc/
 │   ├── copyet.conf                 # Site config (never overwritten on update)
 │   └── profile.d-copyet.sh         # Staged 5-line shell hook template (chmod 644)
@@ -139,8 +139,8 @@ Command: `./bin/copyet-setup install --local`
 ```text
 ~/.local/share/copyet/
 ├── app/
-│   ├── current -> releases/v0.3.0
-│   └── releases/v0.3.0/
+│   ├── current -> releases/v0.4.0
+│   └── releases/v0.4.0/
 ├── modules/                        # User-defined modules
 └── modules-byadmin/                # Admin-created user-request modules
 ~/.config/copyet/
