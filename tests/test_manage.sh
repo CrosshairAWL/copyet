@@ -577,6 +577,62 @@ test_tab_completion() {
     assert_contains "$out" "EM=set-default" "completes manage sub-actions"
 }
 
+test_manage_interactive_global() {
+    local gmods="$TMP_ROOT/manage_glob_mods"
+    mkdir -p "$gmods/core/app" "$gmods/ai-ml/pt"
+    printf 'AI & Machine Learning\n' > "$gmods/ai-ml/header.txt"
+    cat > "$gmods/ai-ml/pt/2.4.copyet" <<EOF
+[meta]
+schema = 1
+type = venv
+tags = ml
+
+[runtime]
+provider = system
+source = /usr/bin/python3
+manager = venv
+env_path = ${VENV_1}
+EOF
+
+    # Bare `pyet manage` with writable global dir shows Scope -> Global -> category -> set-default
+    local gm_out=""
+    gm_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '2\n2\n2\n1\n' | pyet --no-color manage
+    " 2>&1)"
+    assert_contains "$gm_out" "Select module scope:" "manage shows scope picker when global dir is writable"
+    assert_contains "$gm_out" "ai-ml — AI & Machine Learning" "manage global category picker displays header.txt title"
+    assert_contains "$gm_out" "Global modules (${gmods}/ai-ml):" "manage global picker uses Global modules heading"
+    assert_eq "$(readlink "$gmods/ai-ml/pt/default")" "2.4.copyet" "interactive global manage set-default created symlink"
+
+    # Shortcut `pyet manage --global ai-ml` skips scope & category prompts
+    local gm_short=""
+    gm_short="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '0\n' | pyet --no-color manage --global ai-ml
+    " 2>&1)"
+    if [[ "$gm_short" != *"Select module scope:"* ]] && [[ "$gm_short" != *"Select global category"* ]]; then
+        pass "pyet manage --global <cat> skips scope and category prompts"
+    else
+        fail "pyet manage --global <cat> unexpectedly showed scope/category prompt"
+    fi
+    assert_contains "$gm_short" "Scope: Global (ai-ml)" "pyet manage --global <cat> displays global scope banner"
+
+    # Read-only global dir hides scope prompt in bare `pyet manage`
+    chmod 555 "$gmods/core" "$gmods/ai-ml" "$gmods"
+    local gm_ro=""
+    gm_ro="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '0\n' | pyet --no-color manage
+    " 2>&1)"
+    chmod 755 "$gmods" "$gmods/core" "$gmods/ai-ml"
+    if [[ "$gm_ro" != *"Select module scope:"* ]]; then
+        pass "read-only global dir hides scope prompt in pyet manage"
+    else
+        fail "pyet manage unexpectedly showed scope prompt for read-only global dir"
+    fi
+}
+
 # --- Run All ---
 
 test_manage_rename_and_default
@@ -584,6 +640,7 @@ test_manage_edit
 test_manage_delete
 test_doctor
 test_tab_completion
+test_manage_interactive_global
 
 printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]

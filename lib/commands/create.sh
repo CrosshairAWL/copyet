@@ -6,7 +6,7 @@ __copyet_create_usage() {
     __copyet_ui_header "Usage: pyet create [options]"
     cat <<'EOF'
 
-Run with no arguments for the interactive wizard, or pass CLI flags:
+Run with no arguments (or --global [category]) for the interactive wizard, or pass CLI flags:
 
 Options:
   --mode create|adopt         Create new env/pull image OR adopt existing target
@@ -131,6 +131,16 @@ __copyet_create_default_provider() {
     return 0
 }
 
+__copyet_create_global_storage_base() {
+    if [ -n "${COPYET_GLOBAL_PREFIX:-}" ]; then
+        printf '%s' "$COPYET_GLOBAL_PREFIX"
+    elif [ "${COPYET_INSTALL_MODE:-}" = "global" ] && [ -n "${COPYET_PREFIX:-}" ]; then
+        printf '%s' "$COPYET_PREFIX"
+    elif [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+        dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR"
+    fi
+}
+
 __copyet_create_default_target_path() {
     local mod_type="$1"
     local mod_name="$2"
@@ -176,6 +186,7 @@ __copyet_create_set_default_link() {
 
 __copyet_cmd_create() {
     local interactive=0
+    local has_cli_args=0
     local mode="" mod_type="" mod_name="" target_path=""
     local py_ver="" uri=""
     local provider="" source_ref="" manager=""
@@ -207,71 +218,71 @@ __copyet_cmd_create() {
                 ;;
             --mode)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--mode requires create|adopt"; return 2; }
-                mode="$2"
+                mode="$2"; has_cli_args=1
                 shift 2
                 ;;
             --type)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--type requires conda|venv|apptainer"; return 2; }
-                mod_type="$2"
+                mod_type="$2"; has_cli_args=1
                 shift 2
                 ;;
             --name)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--name requires <name[/ver]>"; return 2; }
-                mod_name="$2"
+                mod_name="$2"; has_cli_args=1
                 shift 2
                 ;;
             --path)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--path requires a path"; return 2; }
-                target_path="$2"
+                target_path="$2"; has_cli_args=1
                 shift 2
                 ;;
             --python)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--python requires a version"; return 2; }
-                py_ver="$2"
+                py_ver="$2"; has_cli_args=1
                 shift 2
                 ;;
             --channel|-c)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--channel requires a channel name or URL"; return 2; }
-                conda_channels+=("$2")
+                conda_channels+=("$2"); has_cli_args=1
                 shift 2
                 ;;
             --override-channels)
-                override_channels=1
+                override_channels=1; has_cli_args=1
                 shift
                 ;;
             --uri)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--uri requires a container URI"; return 2; }
-                uri="$2"
+                uri="$2"; has_cli_args=1
                 shift 2
                 ;;
             --provider)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--provider requires lmod|system|local|none"; return 2; }
-                provider="$2"
+                provider="$2"; has_cli_args=1
                 shift 2
                 ;;
             --source)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--source requires a value"; return 2; }
-                source_ref="$2"
+                source_ref="$2"; has_cli_args=1
                 shift 2
                 ;;
             --manager)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--manager requires a manager name"; return 2; }
-                manager="$2"
+                manager="$2"; has_cli_args=1
                 shift 2
                 ;;
             --lmod)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--lmod requires a module name"; return 2; }
-                deps_lmod+=("$2")
+                deps_lmod+=("$2"); has_cli_args=1
                 shift 2
                 ;;
             --path-prepend)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--path-prepend requires a directory"; return 2; }
-                deps_pre+=("$2")
+                deps_pre+=("$2"); has_cli_args=1
                 shift 2
                 ;;
             --path-append)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--path-append requires a directory"; return 2; }
-                deps_app+=("$2")
+                deps_app+=("$2"); has_cli_args=1
                 shift 2
                 ;;
             --env)
@@ -280,6 +291,7 @@ __copyet_cmd_create() {
                     *=*)
                         env_keys+=("${2%%=*}")
                         env_vals+=("${2#*=}")
+                        has_cli_args=1
                         ;;
                     *)
                         __copyet_ui_err "Invalid --env argument (expected KEY=VAL): '$2'"
@@ -290,21 +302,21 @@ __copyet_cmd_create() {
                 ;;
             --flag)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--flag requires a flag string"; return 2; }
-                flag_lines+=("$2")
+                flag_lines+=("$2"); has_cli_args=1
                 shift 2
                 ;;
             --tags)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--tags requires a comma-separated list"; return 2; }
-                tags="$2"
+                tags="$2"; has_cli_args=1
                 shift 2
                 ;;
             --info)
                 [ "$#" -ge 2 ] || { __copyet_ui_err "--info requires a description"; return 2; }
-                info_text="$2"
+                info_text="$2"; has_cli_args=1
                 shift 2
                 ;;
             --set-default)
-                set_default=1
+                set_default=1; has_cli_args=1
                 shift
                 ;;
             --global)
@@ -321,7 +333,7 @@ __copyet_cmd_create() {
                 shift
                 ;;
             -y|--yes)
-                auto_yes=1
+                auto_yes=1; has_cli_args=1
                 shift
                 ;;
             *)
@@ -331,81 +343,88 @@ __copyet_cmd_create() {
         esac
     done
 
-    # --- Interactive Wizard (Option A: Domain -> Action) ---
+    # Allow `pyet create --global [category]` (without CLI action flags) to launch interactive wizard
+    if [ "$has_cli_args" -eq 0 ]; then
+        interactive=1
+    fi
+
+    # --- Interactive Wizard (Scope -> Option A 2x2 Action Menu) ---
     if [ "$interactive" -eq 1 ]; then
-        local domain_sel="" domain="" action_sel=""
+        local action_sel="" domain="" py_kind="" scope_rc=0
         __copyet_ui_box "pyet create" \
             "Create a new Python/container env or adopt an" \
             "existing one into a declarative copyet module."
 
+        __copyet_registry_pick_scope_interactive 1 "$is_global" "$global_cat" || scope_rc=$?
+        [ "$scope_rc" -eq 10 ] && return 0
+        [ "$scope_rc" -eq 0 ] || return "$scope_rc"
+        is_global="$__COPYET_PICKED_IS_GLOBAL"
+        global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+
         printf '\n'
-        __copyet_ui_info "Select environment domain:"
-        __copyet_ui_info "(1) Python environment (Conda / Mamba / Venv)"
-        __copyet_ui_info "(2) Container image (Apptainer / Singularity)"
+        if [ "$is_global" -eq 1 ]; then
+            __copyet_ui_info "Scope: Global (${global_cat})"
+            printf '\n'
+        fi
+
+        __copyet_ui_info "What would you like to do?"
+        __copyet_ui_info "(1) Create new Python environment (Conda / Mamba / Venv)"
+        __copyet_ui_info "(2) Pull new container image (Apptainer / Singularity)"
+        __copyet_ui_info "(3) Adopt existing Python environment into a module"
+        __copyet_ui_info "(4) Adopt existing container image into a module"
         __copyet_ui_info "(0) Exit"
         printf '\n'
-        __copyet_ui_prompt "Select [0-2]: "
-        IFS= read -r domain_sel || return 0
-        domain_sel="$(__copyet_mod_trim "$domain_sel")"
-        case "$domain_sel" in
+        __copyet_ui_prompt "Select [0-4]: "
+        IFS= read -r action_sel || return 0
+        action_sel="$(__copyet_mod_trim "$action_sel")"
+        case "$action_sel" in
             0|exit|quit|"")
                 __copyet_ui_info "Exited."
                 return 0
                 ;;
-            1|python|py)       domain="python" ;;
-            2|container|sif)   domain="container" ;;
+            1)
+                domain="python"
+                mode="create"
+                printf '\n'
+                __copyet_ui_info "Select Python environment type:"
+                __copyet_ui_info "(1) Conda / Mamba / Micromamba"
+                __copyet_ui_info "(2) Python venv"
+                __copyet_ui_info "(0) Cancel"
+                printf '\n'
+                __copyet_ui_prompt "Select [0-2]: "
+                IFS= read -r py_kind || return 0
+                py_kind="$(__copyet_mod_trim "$py_kind")"
+                case "$py_kind" in
+                    0|cancel|exit|quit|"")
+                        __copyet_ui_info "Cancelled."
+                        return 0
+                        ;;
+                    1|conda|mamba) mod_type="conda" ;;
+                    2|venv)        mod_type="venv" ;;
+                    *)
+                        __copyet_ui_err "Invalid selection: '${py_kind}'"
+                        return 1
+                        ;;
+                esac
+                ;;
+            2)
+                domain="container"
+                mode="create"
+                mod_type="apptainer"
+                ;;
+            3)
+                domain="python"
+                mode="adopt"
+                ;;
+            4)
+                domain="container"
+                mode="adopt"
+                ;;
             *)
-                __copyet_ui_err "Invalid selection: '${domain_sel}'"
+                __copyet_ui_err "Invalid selection: '${action_sel}'"
                 return 1
                 ;;
         esac
-
-        printf '\n'
-        if [ "$domain" = "python" ]; then
-            __copyet_ui_info "Python environment action:"
-            __copyet_ui_info "(1) Create new Conda / Mamba environment"
-            __copyet_ui_info "(2) Create new Python venv"
-            __copyet_ui_info "(3) Adopt existing Python environment (auto-detect)"
-            __copyet_ui_info "(0) Exit"
-            printf '\n'
-            __copyet_ui_prompt "Select [0-3]: "
-            IFS= read -r action_sel || return 0
-            action_sel="$(__copyet_mod_trim "$action_sel")"
-            case "$action_sel" in
-                0|exit|quit|"")
-                    __copyet_ui_info "Exited."
-                    return 0
-                    ;;
-                1|conda) mode="create"; mod_type="conda" ;;
-                2|venv)  mode="create"; mod_type="venv" ;;
-                3|adopt) mode="adopt" ;;
-                *)
-                    __copyet_ui_err "Invalid selection: '${action_sel}'"
-                    return 1
-                    ;;
-            esac
-        else
-            __copyet_ui_info "Container image action:"
-            __copyet_ui_info "(1) Pull new container image (Apptainer / Singularity)"
-            __copyet_ui_info "(2) Adopt existing .sif / sandbox (auto-detect)"
-            __copyet_ui_info "(0) Exit"
-            printf '\n'
-            __copyet_ui_prompt "Select [0-2]: "
-            IFS= read -r action_sel || return 0
-            action_sel="$(__copyet_mod_trim "$action_sel")"
-            case "$action_sel" in
-                0|exit|quit|"")
-                    __copyet_ui_info "Exited."
-                    return 0
-                    ;;
-                1|pull|create) mode="create"; mod_type="apptainer" ;;
-                2|adopt)       mode="adopt" ;;
-                *)
-                    __copyet_ui_err "Invalid selection: '${action_sel}'"
-                    return 1
-                    ;;
-            esac
-        fi
 
         if [ "$mode" = "adopt" ]; then
             local adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
@@ -413,7 +432,7 @@ __copyet_cmd_create() {
             if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
                 local adopt_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
                 adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${adopt_cat}"
-                adopt_global_base="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
+                adopt_global_base="$(__copyet_create_global_storage_base)"
             fi
 
             if [ "$domain" = "python" ]; then
@@ -576,6 +595,19 @@ __copyet_cmd_create() {
             __copyet_ui_kv "Inferred history" "$__COPYET_ADOPT_HINT" 16
             __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) $(__copyet_ui_type_badge "$manager")" 16
 
+            # Warn if adopting a private or non-world-readable target into a global module
+            if [ "$is_global" -eq 1 ]; then
+                if [ -n "${HOME:-}" ] && [[ "$target_path" == "${HOME}/"* ]]; then
+                    __copyet_ui_warn "Target is inside your personal \$HOME directory; other users may not be able to read this global module."
+                elif command -v stat >/dev/null 2>&1; then
+                    local tmode=""
+                    tmode="$(stat -L -c '%a' "$target_path" 2>/dev/null || true)"
+                    if [[ "$tmode" =~ ^[0-7]+$ ]] && [ $(( 8#${tmode} & 8#004 )) -eq 0 ]; then
+                        __copyet_ui_warn "Target lacks world-read permission (mode ${tmode}); other users may be unable to load this global module."
+                    fi
+                fi
+            fi
+
             printf '\n'
             if [ "$__COPYET_ADOPT_AMBIGUOUS" -eq 1 ]; then
                 __copyet_ui_warn "Original provider missing or ambiguous; choose a working provider below."
@@ -736,7 +768,7 @@ __copyet_cmd_create() {
             local preview_path="" display_path="" path_sel=""
             local preview_gbase=""
             if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
-                preview_gbase="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
+                preview_gbase="$(__copyet_create_global_storage_base)"
             fi
             preview_path="$(__copyet_create_default_target_path "$mod_type" "$mod_name" "$is_global" "$preview_gbase")"
             display_path="$preview_path"
@@ -822,7 +854,7 @@ __copyet_cmd_create() {
             return 2
         fi
         mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${global_cat}"
-        global_base="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
+        global_base="$(__copyet_create_global_storage_base)"
         if [ -d "$mod_root" ] && [ ! -w "$mod_root" ]; then
             __copyet_ui_err "No write permission to global module root: ${mod_root}"
             return 1

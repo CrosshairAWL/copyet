@@ -6,7 +6,7 @@ __copyet_manage_usage() {
     __copyet_ui_header "Usage: pyet manage <action> [args] [options]"
     cat <<'EOF'
 
-Run with no arguments for the interactive menu, or invoke an action directly:
+Run with no arguments (or --global [category]) for the interactive menu, or invoke an action directly:
 
 Actions:
   rename <old> <new> [--rename-target]     Rename/promote module (updates default symlink)
@@ -214,6 +214,7 @@ __copyet_manage_clean_conda_registry() {
 __copyet_manage_pick_module_interactive() {
     local scope_root="$1"
     local only_versioned="${2:-0}"
+    local is_global="${3:-0}"
     local idx=0 id="" f="" mtype="" is_def=0
     local cand_ids=()
     local cand_labels=()
@@ -275,7 +276,11 @@ __copyet_manage_pick_module_interactive() {
     fi
 
     printf '\n'
-    __copyet_ui_header "Your modules (${display_root}):"
+    if [ "$is_global" -eq 1 ]; then
+        __copyet_ui_header "Global modules (${display_root}):"
+    else
+        __copyet_ui_header "Your modules (${display_root}):"
+    fi
     for idx in "${!cand_ids[@]}"; do
         __copyet_ui_info "($((idx + 1))) ${cand_labels[$idx]}"
     done
@@ -1695,16 +1700,39 @@ __copyet_cmd_manage() {
 
     __copyet_require_registry || return 1
 
-    # Interactive top-level menu when invoked with no arguments
+    # Interactive top-level menu when invoked with no arguments or only `--global [category]`
+    local run_interactive=0
     if [ "$#" -eq 0 ]; then
-        local menu_sel="" m1=""
-        __copyet_manage_resolve_scope 0 "" || return 1
+        run_interactive=1
+    elif [ "$1" = "--global" ] && { [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "${2:0:1}" != "-" ]; }; }; then
+        run_interactive=1
+        is_global=1
+        if [ "$#" -eq 2 ]; then
+            global_cat="$2"
+        fi
+    fi
+
+    if [ "$run_interactive" -eq 1 ]; then
+        local menu_sel="" m1="" scope_rc=0
 
         __copyet_ui_box "pyet manage" \
             "Edit dependencies/PATH/env/flags, set defaults," \
-            "rename, or delete your copyet modules."
+            "rename, or delete copyet modules."
+
+        __copyet_registry_pick_scope_interactive 0 "$is_global" "$global_cat" || scope_rc=$?
+        [ "$scope_rc" -eq 10 ] && return 0
+        [ "$scope_rc" -eq 0 ] || return "$scope_rc"
+        is_global="$__COPYET_PICKED_IS_GLOBAL"
+        global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+
+        __copyet_manage_resolve_scope "$is_global" "$global_cat" || return 1
 
         printf '\n'
+        if [ "$is_global" -eq 1 ]; then
+            __copyet_ui_info "Scope: Global (${global_cat})"
+            printf '\n'
+        fi
+
         __copyet_ui_info "Select action:"
         __copyet_ui_info "(1) edit         Edit deps, PATH, env vars, flags, tags, or \$EDITOR"
         __copyet_ui_info "(2) set-default  Switch default version for a module family"
@@ -1722,7 +1750,7 @@ __copyet_cmd_manage() {
                 return 0
                 ;;
             1|edit)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || pick_rc=$?
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
                 [ "$pick_rc" -eq 10 ] && return 0
                 [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
@@ -1730,7 +1758,7 @@ __copyet_cmd_manage() {
                 return $?
                 ;;
             2|set-default)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 || pick_rc=$?
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 1 "$is_global" || pick_rc=$?
                 [ "$pick_rc" -eq 10 ] && return 0
                 [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
@@ -1739,7 +1767,7 @@ __copyet_cmd_manage() {
                 return $?
                 ;;
             3|rename)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || pick_rc=$?
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
                 [ "$pick_rc" -eq 10 ] && return 0
                 [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"
@@ -1747,7 +1775,7 @@ __copyet_cmd_manage() {
                 return $?
                 ;;
             4|delete)
-                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 || pick_rc=$?
+                __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" 0 "$is_global" || pick_rc=$?
                 [ "$pick_rc" -eq 10 ] && return 0
                 [ "$pick_rc" -eq 0 ] || return "$pick_rc"
                 m1="$__COPYET_EM_PICKED_MOD"

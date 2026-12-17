@@ -338,20 +338,20 @@ test_create_cli() {
     assert_contains "$out" "OVR_RC=1" "create refuses overwrite without --force"
 }
 
-# --- 4. Interactive wizard (Option A: domain -> action, conda defaults, ToS recovery) ---
+# --- 4. Interactive wizard (Option A 2x2 menu, global scope picker, conda defaults, ToS recovery) ---
 
 test_create_interactive_wizard() {
     local out
-    # Python domain (1) -> Adopt existing Python env (3)
+    # Option A (3): Adopt existing Python env
     out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color create
+            printf '3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color create
         ")"
 
     assert_contains "$out" "| pyet create ---" "wizard displays bordered splash card"
-    assert_contains "$out" "Select environment domain:" "wizard starts with Option A domain selection"
+    assert_contains "$out" "What would you like to do?" "wizard starts with Option A 2x2 menu"
     assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
     assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
@@ -360,7 +360,7 @@ test_create_interactive_wizard() {
     assert_contains "$out" "pyet manage edit exp/01" "Ready to Use box points to manage edit for customization"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
 
-    # Python domain (1) -> Create Conda (1) -> provider 1 -> default Python (latest) -> default channel (conda-forge)
+    # Option A (1) Create new Python env -> (1) Conda -> provider 1 -> default Python (latest) -> default channel (conda-forge)
     # Also test immediate collision check: enter existing 'exp/01' first, then 'wizconda/1.0', then (1) default path
     local cout
     cout="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
@@ -369,6 +369,7 @@ test_create_interactive_wizard() {
             source '$REPO_ROOT/init/profile.sh'
             printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nWizard conda env\ny\n' | pyet --no-color create
         " 2>&1)"
+    assert_contains "$cout" "Select Python environment type:" "Option A (1) asks Conda vs Venv"
     assert_contains "$cout" "Tip: Match Python to the packages you plan to install" "wizard shows Python version compatibility tip"
     assert_contains "$cout" "Existing modules:" "wizard displays existing user modules before Module name prompt"
     assert_contains "$cout" "Module 'exp/01' already exists" "wizard catches existing module name immediately and re-prompts"
@@ -381,7 +382,7 @@ test_create_interactive_wizard() {
     fi
     assert_contains "$(cat "${FIX_HOME}/.conda/envs/wizconda_1.0/conda-meta/history")" "--override-channels -c conda-forge python" "wizard defaults to conda-forge and latest python"
 
-    # Interactive ToS recovery: pick provider defaults (2) -> triggers CondaToSNonInteractiveError -> choose (1) retry with conda-forge
+    # Interactive ToS recovery: Option A (1) -> (1) Conda -> provider 1 -> 3.12 -> provider defaults (2) -> retry with conda-forge (1)
     local tout
     tout="$(HOME="$FIX_HOME" MOCK_FORCE_TOS_ERR=1 PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
         bash --noprofile --norc -c "
@@ -412,7 +413,7 @@ test_create_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n3\n1\ny\nadopted-unmanaged/1.0\nml\nPicked from list\ny\n' | pyet --no-color create
+            printf '3\n1\ny\nadopted-unmanaged/1.0\nml\nPicked from list\ny\n' | pyet --no-color create
         " 2>&1)"
     local tilde='~'
     assert_contains "$pick_py_out" "Unmanaged Python environments found:" "adopt lists unmanaged Python environments"
@@ -430,7 +431,7 @@ test_create_interactive_wizard() {
         fail "selecting numbered unmanaged Python env did not write module"
     fi
 
-    # Unmanaged container (.sif) discovery + numbered adopt picker
+    # Unmanaged container (.sif) discovery + numbered adopt picker (Option A (4))
     mkdir -p "${FIX_HOME}/containers"
     printf '#!/usr/bin/env run-singularity\nSIF_MAGIC_PAYLOAD\n' > "${FIX_HOME}/containers/unmanaged_tf.sif"
     local pick_img_out
@@ -438,7 +439,7 @@ test_create_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n2\n1\ny\ntf-adopted/1.0\ngpu\nAdopted SIF\ny\n' | pyet --no-color create
+            printf '4\n1\ny\ntf-adopted/1.0\ngpu\nAdopted SIF\ny\n' | pyet --no-color create
         " 2>&1)"
     assert_contains "$pick_img_out" "Unmanaged container images found:" "container adopt lists unmanaged .sif files"
     assert_contains "$pick_img_out" "${tilde}/containers/unmanaged_tf.sif  [apptainer]" "container adopt picker includes unmanaged .sif"
@@ -458,13 +459,13 @@ test_create_interactive_wizard() {
     exit_rc=$?
     set -e
     assert_eq "$exit_rc" "0" "create top-level (0) Exit returns 0 cleanly"
-    assert_contains "$exit_out" "(0) Exit" "create domain menu shows (0) Exit"
+    assert_contains "$exit_out" "(0) Exit" "create action menu shows (0) Exit"
 
     local cancel_out="" cancel_rc=0
     set +e
     cancel_out="$(HOME="$FIX_HOME" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        printf '2\n2\n\n' | pyet --no-color create
+        printf '4\n\n' | pyet --no-color create
     " 2>&1)"
     cancel_rc=$?
     set -e
@@ -472,6 +473,7 @@ test_create_interactive_wizard() {
     assert_contains "$cancel_out" "Cancelled." "adopt empty Enter prints Cancelled"
 
     # Directory-browse adopt for containers + cross-tier COPYET_MODULEPATH managed filtering
+    # Make global dir read-only to verify regular users skip the Scope prompt completely
     local shared_sifs="$TMP_ROOT/shared_sifs"
     local shared_glob_mods="$TMP_ROOT/shared_glob_mods"
     mkdir -p "$shared_sifs" "$shared_glob_mods/bio" "$shared_glob_mods/core"
@@ -488,14 +490,20 @@ source = ${MOCK_BIN}/apptainer
 manager = apptainer
 env_path = ${shared_sifs}/alpha.sif
 EOF
+    chmod 555 "$shared_glob_mods/bio" "$shared_glob_mods/core" "$shared_glob_mods"
 
     local dir_img_out=""
     dir_img_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n2\n%s\n1\ny\nbeta-img/1.0\ngpu\nPicked from folder\ny\n' '$shared_sifs' | pyet --no-color create
+            printf '4\n%s\n1\ny\nbeta-img/1.0\ngpu\nPicked from folder\ny\n' '$shared_sifs' | pyet --no-color create
         " 2>&1)"
+    if [[ "$dir_img_out" != *"Select module scope:"* ]]; then
+        pass "read-only global dir hides scope prompt for regular users"
+    else
+        fail "scope prompt unexpectedly shown for read-only global dir"
+    fi
     assert_contains "$dir_img_out" "Unmanaged container images in ${shared_sifs}:" "entering container folder opens directory picker"
     assert_contains "$dir_img_out" "(1) beta.sif  [apptainer]" "directory picker lists unmanaged .sif file"
     assert_contains "$dir_img_out" "(1 already registered in copyet" "directory picker filters out .sif managed in another COPYET_MODULEPATH root"
@@ -510,7 +518,67 @@ EOF
         fail "selecting .sif from entered directory did not write module"
     fi
 
-    # Directory-browse adopt for Python envs
+    # Interactive Global scope picker (writable global dir): create new category + header.txt + adopt .sif from folder
+    chmod 755 "$shared_glob_mods" "$shared_glob_mods/bio" "$shared_glob_mods/core"
+    printf 'Bioinformatics\n' > "$shared_glob_mods/bio/header.txt"
+    printf 'SIF_C\n' > "${shared_sifs}/gamma.sif"
+    local glob_wiz_out=""
+    glob_wiz_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n3\nai-ml\nAI & Machine Learning\n4\n%s\n1\ny\ngamma/1.0\ngpu, ml\nGlobal SIF via wizard\ny\n' '$shared_sifs' | pyet --no-color create
+        " 2>&1)"
+    assert_contains "$glob_wiz_out" "Select module scope:" "writable global dir shows scope picker"
+    assert_contains "$glob_wiz_out" "bio — Bioinformatics" "global category picker shows header.txt title"
+    assert_contains "$glob_wiz_out" "+ Create new category" "writable global parent offers create new category"
+    assert_contains "$glob_wiz_out" "Scope: Global (ai-ml)" "wizard displays active global scope and category"
+    if [ -f "${shared_glob_mods}/ai-ml/gamma/1.0.copyet" ]; then
+        pass "interactive global wizard created module inside new global category"
+    else
+        fail "interactive global wizard failed to write global module"
+    fi
+    assert_eq "$(cat "${shared_glob_mods}/ai-ml/header.txt")" "AI & Machine Learning" "new category saved header.txt title"
+
+    # Shortcut `pyet create --global ai-ml` skips scope/category prompts and warns when adopting from $HOME
+    local home_sif="${FIX_HOME}/private_test.sif"
+    printf 'SIF_HOME\n' > "$home_sif"
+    local short_glob_out=""
+    short_glob_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '4\n%s\ny\nhomewarn/1.0\ntest\nWarn check\nn\n' '$home_sif' | pyet --no-color create --global ai-ml
+        " 2>&1)"
+    if [[ "$short_glob_out" != *"Select module scope:"* ]] && [[ "$short_glob_out" != *"Select global category"* ]]; then
+        pass "pyet create --global <cat> skips scope and category prompts"
+    else
+        fail "pyet create --global <cat> unexpectedly showed scope/category prompt"
+    fi
+    assert_contains "$short_glob_out" "inside your personal \$HOME directory" "global adopt warns when target is inside \$HOME"
+    if [ -f "${shared_glob_mods}/ai-ml/homewarn/1.0.copyet" ]; then
+        pass "pyet create --global <cat> wrote module to specified category"
+    else
+        fail "pyet create --global <cat> did not write module"
+    fi
+
+    # Delegated per-category write permission: parent & core read-only, bio writable -> shows ONLY bio (no create new)
+    chmod 555 "$shared_glob_mods/core" "$shared_glob_mods/ai-ml" "$shared_glob_mods"
+    local deleg_out=""
+    deleg_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n0\n' | pyet --no-color create
+        " 2>&1)"
+    chmod 755 "$shared_glob_mods" "$shared_glob_mods/core" "$shared_glob_mods/ai-ml" "$shared_glob_mods/bio"
+    assert_contains "$deleg_out" "bio — Bioinformatics" "delegated category admin sees writable bio category"
+    if [[ "$deleg_out" != *"+ Create new category"* ]] && [[ "$deleg_out" != *"(1) core"* ]]; then
+        pass "delegated category admin does not see read-only categories or create-new option"
+    else
+        fail "delegated category admin saw unexpected options: $deleg_out"
+    fi
+
+    # Directory-browse adopt for Python envs (Option A (3))
     local shared_py="$TMP_ROOT/shared_py_envs"
     mkdir -p "${shared_py}/team_conda/conda-meta" "${shared_py}/team_venv/bin"
     printf '# cmd: %s/miniforge3/bin/mamba create -p %s/team_conda python=3.11\n' "$FIX_HOME" "$shared_py" \
@@ -523,7 +591,7 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n3\n0\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n' '$shared_py' | pyet --no-color create
+            printf '3\n0\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n' '$shared_py' | pyet --no-color create
         " 2>&1)"
     assert_contains "$dir_py_out" "Unmanaged Python environments in ${shared_py}:" "entering Python folder opens directory picker"
     assert_contains "$dir_py_out" "team_conda  [conda]" "Python directory picker lists Conda env"
@@ -534,7 +602,7 @@ EOF
         fail "selecting Python env from entered directory did not write module"
     fi
 
-    # Empty folder gives clear domain-specific error
+    # Empty folder gives clear domain-specific error (Option A (4))
     local empty_dir="$TMP_ROOT/empty_sif_dir"
     mkdir -p "$empty_dir"
     local empty_out="" empty_rc=0
@@ -542,7 +610,7 @@ EOF
     empty_out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n2\n%s\n' '$empty_dir' | pyet --no-color create
+            printf '4\n%s\n' '$empty_dir' | pyet --no-color create
         " 2>&1)"
     empty_rc=$?
     set -e
