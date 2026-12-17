@@ -1,140 +1,99 @@
 # copyet
 
-**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired lifecycle manager for **Conda/Mamba/Micromamba**, **Python venv**, and **Apptainer/Singularity** environments on HPC clusters and Linux workstations.
+**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-style manager for **Conda/Mamba/Micromamba**, **Python venv**, and **Apptainer/Singularity** environments on HPC clusters and Linux workstations.
+
+It wraps your environments and container images in simple declarative `.copyet` modules, so you can create, switch, and cleanly unload them with one consistent interface—using either `copyet` or its short alias **`pyet`**.
 
 `v0.3.0` · [MIT License](LICENSE) · [User Guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Both **`copyet`** and its short alias **`pyet`** work identically (with tab completion).
-
 ---
 
-## Key Features
+## Compatibility
 
-- **Zero runtime dependencies**: Pure Bash (>= 4.4) + standard POSIX coreutils (no Python, `jq`, or `yq`).
-- **Safe declarative `.copyet` modules**: INI-style metadata parsed strictly as data — never `source`d or `eval`ed.
-- **Lmod-style discovery**: `COPYET_MODULEPATH`, `<name>/<version>` folders, `default` symlinks, `pyet use`/`unuse`, and `--tag` filtering.
-- **Exact rollback**: `pyet unload` (and mid-load failure recovery) reverts only what `copyet` changed (Lmod deps, `PATH`, `[env]`, login-node thread limits, `PS1`).
-- **HPC & Slurm-ready**: atomic `current -> releases/v<ver>` upgrades/rollbacks for shared NFS/stateless nodes, transparent `pyet-run` batch container runner (`srun`/`mpirun` compatible), auto NVIDIA (`--nv`) / AMD (`--rocm`) GPU detection, and `pyet ss` submit-script replay.
+| Category | Supported |
+| :--- | :--- |
+| **OS** | Rocky Linux 9+, RHEL/AlmaLinux 9+, Debian, Ubuntu (including WSL2) |
+| **Shell** | Bash >= 4.4 with standard POSIX coreutils (no Python, `jq`, or `yq` required) |
+| **Runtimes** | Conda / Mamba / Micromamba, Python `venv`, Apptainer / Singularity *(auto-detected)* |
+| **HPC Stack *(optional)*** | Lmod, Slurm, Open OnDemand |
 
-*(Phase 1 supports Conda/Mamba/Micromamba, Python venv, and Apptainer/Singularity; Phase 2 reserves clean extension points for Docker, Podman, and `uv`.)*
-
----
-
-## Requirements
-
-- **Shell**: Bash >= 4.4 (non-Bash shells and `scp`/`sftp`/`rsync` are safely ignored by `init/profile.sh`).
-- **OS**: Rocky Linux 9+ (primary HPC target), RHEL/AlmaLinux 9+, or Debian/Ubuntu (including WSL2).
-- **Optional runtimes**: Lmod, Slurm, Conda/Mamba/Micromamba, Python `venv`, and Apptainer/Singularity (auto-detected per host).
+*(Non-Bash shells and non-interactive transfers like `scp`/`sftp`/`rsync` are safely ignored by the shell init script. Extension points are reserved for Docker, Podman, and `uv` in a future phase.)*
 
 ---
 
 ## Installation
 
-Clone the repository or unpack a release tarball, then run **`./bin/copyet-install`** with no arguments for the interactive management menu (local/global install, update, stage, activate/rollback, and uninstall), or use CLI flags directly:
-
-### Local (Single OS User / Workstation / Personal Override)
+Clone the repository or extract a release tarball, then launch the interactive installer:
 
 ```bash
-./bin/copyet-install install --local
+./bin/copyet-install
+```
+
+The menu handles install, update, rollback, and uninstall for both scopes:
+
+### Local (Single User / Workstation)
+
+Choose **Local** in the menu to install under `~/.local/share/copyet` and add the init hook to `~/.bashrc`, then reload and verify:
+
+```bash
 source ~/.bashrc
 pyet --version && pyet doctor
 ```
 
-Installs under `~/.local/share/copyet` and writes a single fenced init block to `~/.bashrc`. If a global cluster install is also present, the local install cleanly takes priority while retaining visibility into global modules and site config.
+### Global (Shared Cluster / Multi-User)
 
-### Global (Shared NFS / Stateless HPC Nodes — Non-Root First)
+Choose **Global** in the menu to deploy to a shared prefix (for example `/shared/apps/copyet` or `/opt/copyet`). If you already have write access to the prefix, the install runs without `sudo` and only prompts for a one-time `/etc/profile.d/copyet.sh` hook (or prints the exact copy command to distribute across cluster nodes). Future updates and rollbacks use the same menu.
 
-Run as your software maintainer user **without `sudo`** (safe on `root_squash` NFS). `--prefix /share/software` automatically resolves to `/share/software/copyet` (pass `--exact-prefix` for a custom folder name):
-
-```bash
-# 1. Install onto shared NFS without sudo (deploys releases/, current, etc/, modules/)
-#    If /etc/profile.d is not writable, saves <prefix>/etc/profile.d-copyet.sh and
-#    offers targeted `sudo` (or prints the exact handoff command).
-./bin/copyet-install install --global --prefix /share/software
-
-# 2. One-time global shell hook (only this step needs root; sync to Warewulf overlay/image)
-sudo install -m 644 /share/software/copyet/etc/profile.d-copyet.sh /etc/profile.d/copyet.sh
-
-# 3. Future upgrades & rollbacks run 100% non-root via atomic `current` symlink flips
-./bin/copyet-install stage --global --prefix /share/software/copyet
-source /share/software/copyet/releases/v0.3.0/init/profile.sh && pyet doctor --all
-./bin/copyet-install activate --global --prefix /share/software/copyet 0.3.0
-
-# One-shot upgrade, instant rollback, or uninstall (preserves etc/ & modules/ unless --purge)
-./bin/copyet-install update --global --prefix /share/software/copyet
-./bin/copyet-install rollback --global --prefix /share/software/copyet <prev-ver>
-./bin/copyet-install uninstall --global --prefix /share/software/copyet
-```
-
-*(For a root-owned local directory like `/opt/copyet`, run the `install`/`update` commands with `sudo`.)*
-
-### Try Without Installing
-
-```bash
-bash -c 'source ./init/profile.sh; pyet --version; pyet doctor'
-```
+> **Try without installing:** `bash -c 'source ./init/profile.sh; pyet --version; pyet doctor'`
+>
+> **Non-interactive & advanced setups:** See [Install, Upgrade, Rollback & Uninstall](docs/USER_GUIDE.md#1-install-upgrade-rollback--uninstall) in the User Guide for CLI flags, staged cluster upgrades, and custom prefixes.
 
 ---
 
 ## Quickstart
 
 ```bash
-# Discover & inspect
-pyet list
-pyet list --tag gpu
-pyet info pytorch/2.4-cuda12.4
-
-# Load, check active, unload
-pyet load pytorch/2.4-cuda12.4      # or shorthand: `pyet pytorch`
-pyet active
-pyet unload                         # aliases: `pyet exit`, `pyet quit`
-
-# Session module roots (Lmod `module use` / `unuse` equivalent)
-pyet use /path/to/team-modules
-pyet unuse /path/to/team-modules
-
-# Create new or adopt existing env/image (interactive wizard or CLI flags)
+# Create a new environment or adopt an existing env/container (interactive wizard)
 pyet create
-pyet create --mode create --type conda --name ml/py311 \
-  --python 3.11 --channel conda-forge --override-channels --set-default
-pyet create --mode adopt --path ~/old-envs/exp01 --name exp/01
 
-# Manage versions, metadata, defaults, and cleanup
-pyet manage set-default pytorch/2.4-cuda12.4
-pyet manage rename myml myml/v1
-pyet manage edit pytorch/2.4-cuda12.4 --editor
-pyet manage delete exp/01
+# List available modules
+pyet list
 
-# Diagnostics & Slurm submit-script replay (Open OnDemand Job Composer)
-pyet doctor --all
-pyet ss [submit_script.slurm]
+# Load a module (or shorthand: `pyet <module>`)
+pyet load pytorch/2.4-cuda12.4
+
+# Show the currently loaded module
+pyet active
+
+# Unload cleanly and restore your shell
+pyet unload
+
+# Rename, set defaults, edit, or delete modules (interactive menu)
+pyet manage
 ```
 
-### Slurm Batch Usage
+### In a Slurm Job
 
 ```bash
-#!/bin/bash
-#SBATCH --job-name=train
-#SBATCH --gres=gpu:1
-
-# Conda / Venv module: activate and run directly
+# Conda or Python venv
 pyet load pytorch/2.4-cuda12.4
 python train.py
 
-# Container module: activate and wrap with `pyet-run` (`srun`/`mpirun` compatible)
-# export COPYET_CONTAINER_FLAGS="--bind $PWD/data:/data"
-# pyet load pytorch-sif/2.4
-# srun pyet-run python train.py
+# Apptainer / Singularity container (`srun`/`mpirun` compatible, auto GPU detection)
+pyet load pytorch-sif/2.4
+srun pyet-run python train.py
 ```
+
+For non-interactive flags, `--tag` filtering, `pyet use`/`unuse`, diagnostics (`pyet doctor`), and Open OnDemand workflows, see the [User Guide](docs/USER_GUIDE.md).
 
 ---
 
 ## Configuration
 
-Load order (later entries override earlier ones):
-**built-in defaults** -> **`<prefix>/etc/copyet.conf`** -> **`~/.config/copyet/copyet.conf`** -> **`COPYET_*` environment variables**.
+Settings are loaded in order (later entries win):
+**built-in defaults** -> **`<prefix>/etc/copyet.conf`** -> **`~/.config/copyet/copyet.conf`** -> **`COPYET_*` env vars**.
 
-See [etc/copyet.conf.example](etc/copyet.conf.example) for all supported keys (login-node thread limiter, default env/image roots, and stateless-node `APPTAINER_TMPDIR`/`APPTAINER_CACHEDIR` guardrails).
+See [etc/copyet.conf.example](etc/copyet.conf.example) for all available options (login-node thread limits, default env/image paths, and Apptainer temp/cache settings).
 
 ---
 
@@ -142,21 +101,19 @@ See [etc/copyet.conf.example](etc/copyet.conf.example) for all supported keys (l
 
 | Document | Contents |
 | :--- | :--- |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | End-to-end guide for users & cluster admins, `.copyet` schema reference, Slurm/OOD workflows, and troubleshooting |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Full user & admin guide, non-interactive install/upgrade workflows, `.copyet` format, Slurm/OOD usage, and troubleshooting |
 | [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Internal design, security model, and Phase 2 roadmap |
-| [etc/copyet.conf.example](etc/copyet.conf.example) | Annotated site/user configuration reference |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Internal design, security model, and roadmap |
+| [etc/copyet.conf.example](etc/copyet.conf.example) | Annotated site and user configuration template |
 
 ---
 
-## Testing & Static Checks
+## Development & Tests
 
 ```bash
 ./tests/run_tests.sh
 shellcheck bin/* init/* lib/*/*.sh share/container-shims/exit-shim.sh tests/*.sh
 ```
-
-`./tests/run_tests.sh` runs all 8 self-contained Pure Bash test suites in isolated temp directories with zero external cluster dependencies.
 
 ---
 
