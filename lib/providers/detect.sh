@@ -516,15 +516,16 @@ __copyet_detect_is_sif_file() {
 
     [ -f "$f" ] && [ -r "$f" ] || return 1
 
-    header="$(LC_ALL=C head -c 128 "$f" 2>/dev/null | tr -cd '[:print:]' || true)"
-    case "$header" in
-        *run-singularity*|*SINGULARITY*|*SIF_MAGIC*)
+    # Fast extension check first (avoids opening/reading every .sif on NFS)
+    case "${f,,}" in
+        *.sif|*.simg)
             return 0
             ;;
     esac
 
-    case "${f,,}" in
-        *.sif|*.simg)
+    header="$(LC_ALL=C head -c 128 "$f" 2>/dev/null | tr -cd '[:print:]' || true)"
+    case "$header" in
+        *run-singularity*|*SINGULARITY*|*SIF_MAGIC*)
             return 0
             ;;
     esac
@@ -646,19 +647,23 @@ __copyet_detect_canon_path() {
 
 __copyet_detect_collect_managed_paths() {
     local extra_root="${1:-}"
-    local roots=() r="" f="" c=""
+    local roots=() all_files=()
+    local r="" existing="" raw_line="" ep="" c=""
+    local home_val="${HOME:-}"
+    local root_seen=0
 
-    __COPYET_MANAGED_CANON=()
+    unset __COPYET_MANAGED_SET
+    declare -gA __COPYET_MANAGED_SET=()
 
-    if declare -F __copyet_registry_build_modulepath >/dev/null 2>&1; then
-        __copyet_registry_build_modulepath
-        if [ "${#__COPYET_MODULE_ROOTS[@]}" -gt 0 ]; then
-            roots=("${__COPYET_MODULE_ROOTS[@]}")
+    if declare -F __copyet_registry_get_roots >/dev/null 2>&1; then
+        __copyet_registry_get_roots
+        if [ "${#__COPYET_REG_ROOTS[@]}" -gt 0 ]; then
+            roots=("${__COPYET_REG_ROOTS[@]}")
         fi
     fi
 
     if [ -n "$extra_root" ]; then
-        local root_seen=0 existing=""
+        root_seen=0
         if [ "${#roots[@]}" -gt 0 ]; then
             for existing in "${roots[@]}"; do
                 if [ "$existing" = "$extra_root" ]; then
@@ -670,7 +675,7 @@ __copyet_detect_collect_managed_paths() {
         [ "$root_seen" -eq 0 ] && roots+=("$extra_root")
     fi
 
-    if [ "${#roots[@]}" -eq 0 ] || ! declare -F __copyet_registry_scan_root >/dev/null 2>&1 || ! declare -F __copyet_mod_read >/dev/null 2>&1; then
+    if [ "${#roots[@]}" -eq 0 ] || ! declare -F __copyet_registry_scan_root >/dev/null 2>&1; then
         return 0
     fi
 
@@ -678,56 +683,101 @@ __copyet_detect_collect_managed_paths() {
         [ -d "$r" ] || continue
         __copyet_registry_scan_root "$r" >/dev/null 2>&1 || continue
         if [ "${#__COPYET_SCAN_FILES[@]}" -gt 0 ]; then
-            for f in "${__COPYET_SCAN_FILES[@]}"; do
-                if __copyet_mod_read "$f" 2>/dev/null && [ -n "${__COPYET_MOD_ENV_PATH:-}" ]; then
-                    c="$(__copyet_detect_canon_path "$__COPYET_MOD_ENV_PATH")"
-                    __COPYET_MANAGED_CANON+=("$c")
-                fi
-            done
+            all_files+=("${__COPYET_SCAN_FILES[@]}")
         fi
     done
+
+    [ "${#all_files[@]}" -gt 0 ] || return 0
+
+    # Single-process POSIX awk pass extracts [runtime] env_path across all .copyet files
+    while IFS= read -r raw_line; do
+        [ -n "$raw_line" ] || continue
+        ep="$raw_line"
+        ep="${ep//\$\{HOME\}/$home_val}"
+        ep="${ep//\$HOME/$home_val}"
+        if [ "$ep" = "~" ]; then
+            ep="$home_val"
+        elif [[ "$ep" == \~/* ]]; then
+            ep="${home_val}/${ep#\~/}"
+        fi
+        [ -e "$ep" ] || continue
+        c="$(__copyet_detect_canon_path "$ep")"
+        __COPYET_MANAGED_SET["$c"]=1
+    done < <(awk '
+        FNR == 1 { sec = ""; found = 0 }
+        found { next }
+        {
+            sub(/\r$/, "")
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/[[:space:]]+$/, "", line)
+            if (line == "" || substr(line, 1, 1) == "#") next
+            if (substr(line, 1, 1) == "[" && substr(line, length(line), 1) == "]") {
+                sec = substr(line, 2, length(line) - 2)
+                sub(/^[[:space:]]+/, "", sec)
+                sub(/[[:space:]]+$/, "", sec)
+                next
+            }
+            if (sec == "runtime") {
+                eq = index(line, "=")
+                if (eq > 0) {
+                    key = substr(line, 1, eq - 1)
+                    sub(/[[:space:]]+$/, "", key)
+                    if (key == "env_path") {
+                        val = substr(line, eq + 1)
+                        sub(/^[[:space:]]+/, "", val)
+                        sub(/[[:space:]]+#.*$/, "", val)
+                        sub(/[[:space:]]+$/, "", val)
+                        if (length(val) >= 2 && ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"") || (substr(val, 1, 1) == "\047" && substr(val, length(val), 1) == "\047"))) {
+                            val = substr(val, 2, length(val) - 2)
+                        }
+                        if (val != "") print val
+                        found = 1
+                    }
+                }
+            }
+        }
+    ' "${all_files[@]}" 2>/dev/null)
+
     return 0
 }
 
 __copyet_detect_add_unmanaged() {
     local cand_path="$1"
     local cand_type="$2"
-    local canon="" item=""
+    local canon=""
 
     [ -e "$cand_path" ] || return 0
     canon="$(__copyet_detect_canon_path "$cand_path")"
 
-    if [ "${#__COPYET_UNMANAGED_CANON[@]}" -gt 0 ]; then
-        for item in "${__COPYET_UNMANAGED_CANON[@]}"; do
-            [ "$item" = "$canon" ] && return 0
-        done
+    if [ -n "${__COPYET_UNMANAGED_SEEN[$canon]+x}" ]; then
+        return 0
     fi
 
-    if [ "${#__COPYET_MANAGED_CANON[@]}" -gt 0 ]; then
-        for item in "${__COPYET_MANAGED_CANON[@]}"; do
-            if [ "$item" = "$canon" ]; then
-                __COPYET_UNMANAGED_MANAGED_COUNT=$((__COPYET_UNMANAGED_MANAGED_COUNT + 1))
-                return 0
-            fi
-        done
+    if [ -n "${__COPYET_MANAGED_SET[$canon]+x}" ]; then
+        __COPYET_UNMANAGED_SEEN["$canon"]=1
+        __COPYET_UNMANAGED_MANAGED_COUNT=$((__COPYET_UNMANAGED_MANAGED_COUNT + 1))
+        return 0
     fi
 
+    __COPYET_UNMANAGED_SEEN["$canon"]=1
     __COPYET_UNMANAGED_PATHS+=("$cand_path")
     __COPYET_UNMANAGED_TYPES+=("$cand_type")
-    __COPYET_UNMANAGED_CANON+=("$canon")
 }
 
 # Bounded, shallow scan for unmanaged Conda/Mamba/Micromamba and Python venv envs.
 # Populates __COPYET_UNMANAGED_PATHS, __COPYET_UNMANAGED_TYPES, __COPYET_UNMANAGED_MANAGED_COUNT.
 __copyet_detect_unmanaged_python() {
     local extra_mod_root="${1:-}"
+    local global_base="${2:-}"
     local home_val="${HOME:-}"
     local base="" d="" line="" trimmed=""
 
     __COPYET_UNMANAGED_PATHS=()
     __COPYET_UNMANAGED_TYPES=()
-    __COPYET_UNMANAGED_CANON=()
     __COPYET_UNMANAGED_MANAGED_COUNT=0
+    unset __COPYET_UNMANAGED_SEEN
+    declare -gA __COPYET_UNMANAGED_SEEN=()
 
     __copyet_detect_collect_managed_paths "$extra_mod_root"
 
@@ -752,6 +802,7 @@ __copyet_detect_unmanaged_python() {
 
     # 2. Shallow 1-level scan of standard Conda env directories
     local conda_bases=()
+    [ -n "$global_base" ] && conda_bases+=("${global_base}/envs")
     [ -n "${__COPYET_CFG_DEFAULT_CONDA_ENV_DIR:-}" ] && conda_bases+=("$__COPYET_CFG_DEFAULT_CONDA_ENV_DIR")
     [ -n "${__COPYET_CFG_DEFAULT_ENV_DIR:-}" ] && conda_bases+=("$__COPYET_CFG_DEFAULT_ENV_DIR")
     if [ -n "$home_val" ]; then
@@ -777,6 +828,7 @@ __copyet_detect_unmanaged_python() {
 
     # 3. Shallow 1-level scan of standard Python venv directories + CWD
     local venv_bases=()
+    [ -n "$global_base" ] && venv_bases+=("${global_base}/envs")
     [ -n "${__COPYET_CFG_DEFAULT_ENV_DIR:-}" ] && venv_bases+=("$__COPYET_CFG_DEFAULT_ENV_DIR")
     if [ -n "$home_val" ]; then
         venv_bases+=(
@@ -817,18 +869,21 @@ __copyet_detect_unmanaged_python() {
 # Populates __COPYET_UNMANAGED_PATHS, __COPYET_UNMANAGED_TYPES, __COPYET_UNMANAGED_MANAGED_COUNT.
 __copyet_detect_unmanaged_containers() {
     local extra_mod_root="${1:-}"
+    local global_base="${2:-}"
     local home_val="${HOME:-}"
     local base="" f="" d="" cwd_path=""
 
     __COPYET_UNMANAGED_PATHS=()
     __COPYET_UNMANAGED_TYPES=()
-    __COPYET_UNMANAGED_CANON=()
     __COPYET_UNMANAGED_MANAGED_COUNT=0
+    unset __COPYET_UNMANAGED_SEEN
+    declare -gA __COPYET_UNMANAGED_SEEN=()
 
     __copyet_detect_collect_managed_paths "$extra_mod_root"
 
     cwd_path="$(pwd -L 2>/dev/null || pwd)"
     local img_bases=()
+    [ -n "$global_base" ] && img_bases+=("${global_base}/images")
     [ -n "${__COPYET_CFG_DEFAULT_IMAGE_DIR:-}" ] && img_bases+=("$__COPYET_CFG_DEFAULT_IMAGE_DIR")
     if [ -n "$home_val" ]; then
         img_bases+=(
@@ -855,6 +910,56 @@ __copyet_detect_unmanaged_containers() {
             fi
         done
     done
+
+    return 0
+}
+
+# Bounded 1-level scan of a user-entered directory for unmanaged targets.
+# Usage: __copyet_detect_scan_dir_targets <dir> <python|container> [extra_mod_root]
+__copyet_detect_scan_dir_targets() {
+    local scan_dir="$1"
+    local domain="$2"
+    local extra_mod_root="${3:-}"
+    local f="" d=""
+
+    __COPYET_UNMANAGED_PATHS=()
+    __COPYET_UNMANAGED_TYPES=()
+    __COPYET_UNMANAGED_MANAGED_COUNT=0
+    unset __COPYET_UNMANAGED_SEEN
+    declare -gA __COPYET_UNMANAGED_SEEN=()
+
+    [ -d "$scan_dir" ] || return 1
+    __copyet_detect_collect_managed_paths "$extra_mod_root"
+
+    if [ "$domain" = "container" ]; then
+        for f in "${scan_dir}"/*.sif "${scan_dir}"/*.simg; do
+            [ -f "$f" ] || continue
+            if __copyet_detect_is_sif_file "$f"; then
+                __copyet_detect_add_unmanaged "$f" "apptainer"
+            fi
+        done
+        for d in "${scan_dir}"/*; do
+            [ -d "$d" ] || continue
+            if [ -d "${d}/.singularity.d" ] || [ -f "${d}/singularity" ]; then
+                __copyet_detect_add_unmanaged "$d" "apptainer"
+            fi
+        done
+    else
+        if [ -d "${scan_dir}/.venv" ] && [ -f "${scan_dir}/.venv/pyvenv.cfg" ]; then
+            __copyet_detect_add_unmanaged "${scan_dir}/.venv" "venv"
+        fi
+        for d in "${scan_dir}"/*; do
+            [ -d "$d" ] || continue
+            if [ -d "${d}/conda-meta" ]; then
+                if [ -x "${d}/condabin/conda" ] || [ -r "${d}/etc/profile.d/conda.sh" ] || [ -x "${d}/bin/conda" ]; then
+                    continue
+                fi
+                __copyet_detect_add_unmanaged "$d" "conda"
+            elif [ -f "${d}/pyvenv.cfg" ]; then
+                __copyet_detect_add_unmanaged "$d" "venv"
+            fi
+        done
+    fi
 
     return 0
 }

@@ -470,6 +470,84 @@ test_create_interactive_wizard() {
     set -e
     assert_eq "$cancel_rc" "0" "adopt empty Enter cancels cleanly with exit 0"
     assert_contains "$cancel_out" "Cancelled." "adopt empty Enter prints Cancelled"
+
+    # Directory-browse adopt for containers + cross-tier COPYET_MODULEPATH managed filtering
+    local shared_sifs="$TMP_ROOT/shared_sifs"
+    local shared_glob_mods="$TMP_ROOT/shared_glob_mods"
+    mkdir -p "$shared_sifs" "$shared_glob_mods/bio" "$shared_glob_mods/core"
+    printf 'SIF_A\n' > "${shared_sifs}/alpha.sif"
+    printf 'SIF_B\n' > "${shared_sifs}/beta.sif"
+    cat > "${shared_glob_mods}/bio/alpha.copyet" <<EOF
+[meta]
+schema = 1
+type = apptainer
+
+[runtime]
+provider = system
+source = ${MOCK_BIN}/apptainer
+manager = apptainer
+env_path = ${shared_sifs}/alpha.sif
+EOF
+
+    local dir_img_out=""
+    dir_img_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n2\n%s\n1\ny\nbeta-img/1.0\ngpu\nPicked from folder\ny\n' '$shared_sifs' | pyet --no-color create
+        " 2>&1)"
+    assert_contains "$dir_img_out" "Unmanaged container images in ${shared_sifs}:" "entering container folder opens directory picker"
+    assert_contains "$dir_img_out" "(1) beta.sif  [apptainer]" "directory picker lists unmanaged .sif file"
+    assert_contains "$dir_img_out" "(1 already registered in copyet" "directory picker filters out .sif managed in another COPYET_MODULEPATH root"
+    if [[ "$dir_img_out" != *"(1) alpha.sif"* ]] && [[ "$dir_img_out" != *"(2) alpha.sif"* ]]; then
+        pass "already-managed alpha.sif is excluded from directory picker"
+    else
+        fail "already-managed alpha.sif leaked into directory picker: $dir_img_out"
+    fi
+    if [ -f "${FIX_HOME}/.local/share/copyet/modules/beta-img/1.0.copyet" ]; then
+        pass "selecting .sif from entered directory created module"
+    else
+        fail "selecting .sif from entered directory did not write module"
+    fi
+
+    # Directory-browse adopt for Python envs
+    local shared_py="$TMP_ROOT/shared_py_envs"
+    mkdir -p "${shared_py}/team_conda/conda-meta" "${shared_py}/team_venv/bin"
+    printf '# cmd: %s/miniforge3/bin/mamba create -p %s/team_conda python=3.11\n' "$FIX_HOME" "$shared_py" \
+        > "${shared_py}/team_conda/conda-meta/history"
+    printf 'home = /usr/bin\nversion = 3.11.5\n' > "${shared_py}/team_venv/pyvenv.cfg"
+    : > "${shared_py}/team_venv/bin/activate"
+
+    local dir_py_out=""
+    dir_py_out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '1\n3\n0\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n' '$shared_py' | pyet --no-color create
+        " 2>&1)"
+    assert_contains "$dir_py_out" "Unmanaged Python environments in ${shared_py}:" "entering Python folder opens directory picker"
+    assert_contains "$dir_py_out" "team_conda  [conda]" "Python directory picker lists Conda env"
+    assert_contains "$dir_py_out" "team_venv  [venv]" "Python directory picker lists Python venv"
+    if [ -f "${FIX_HOME}/.local/share/copyet/modules/team-env/1.0.copyet" ]; then
+        pass "selecting Python env from entered directory created module"
+    else
+        fail "selecting Python env from entered directory did not write module"
+    fi
+
+    # Empty folder gives clear domain-specific error
+    local empty_dir="$TMP_ROOT/empty_sif_dir"
+    mkdir -p "$empty_dir"
+    local empty_out="" empty_rc=0
+    set +e
+    empty_out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n2\n%s\n' '$empty_dir' | pyet --no-color create
+        " 2>&1)"
+    empty_rc=$?
+    set -e
+    assert_eq "$empty_rc" "1" "entering empty container directory returns 1 cleanly"
+    assert_contains "$empty_out" "No Apptainer/Singularity images" "empty container folder reports clear message"
 }
 
 # --- Run All ---

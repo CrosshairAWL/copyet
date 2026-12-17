@@ -407,15 +407,17 @@ __copyet_cmd_create() {
 
         if [ "$mode" = "adopt" ]; then
             local adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+            local adopt_global_base=""
             if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
                 local adopt_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
                 adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${adopt_cat}"
+                adopt_global_base="$(dirname -- "$__COPYET_CFG_GLOBAL_MODULES_DIR")"
             fi
 
             if [ "$domain" = "python" ]; then
-                __copyet_detect_unmanaged_python "$adopt_mod_root"
+                __copyet_detect_unmanaged_python "$adopt_mod_root" "$adopt_global_base"
             else
-                __copyet_detect_unmanaged_containers "$adopt_mod_root"
+                __copyet_detect_unmanaged_containers "$adopt_mod_root" "$adopt_global_base"
             fi
 
             printf '\n'
@@ -449,9 +451,9 @@ __copyet_cmd_create() {
                 if [ "$adopt_sel" = "0" ] || [ -z "$adopt_sel" ]; then
                     printf '\n'
                     if [ "$domain" = "python" ]; then
-                        __copyet_ui_read target_path "Path to existing Python env directory (Enter to cancel): " 1 || return 0
+                        __copyet_ui_read target_path "Path to Python env or folder to scan (Enter to cancel): " 1 || return 0
                     else
-                        __copyet_ui_read target_path "Path to existing container image (.sif/sandbox, Enter to cancel): " 1 || return 0
+                        __copyet_ui_read target_path "Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): " 1 || return 0
                     fi
                 elif [[ "$adopt_sel" =~ ^[0-9]+$ ]] && [ "$adopt_sel" -ge 1 ] && [ "$adopt_sel" -le "$u_limit" ]; then
                     target_path="${__COPYET_UNMANAGED_PATHS[$((adopt_sel - 1))]}"
@@ -462,11 +464,11 @@ __copyet_cmd_create() {
                 if [ "$domain" = "python" ]; then
                     __copyet_ui_info "No unmanaged Python environments detected in standard folders."
                     printf '\n'
-                    __copyet_ui_read target_path "Path to existing Python env directory (Enter to cancel): " 1 || return 0
+                    __copyet_ui_read target_path "Path to Python env or folder to scan (Enter to cancel): " 1 || return 0
                 else
                     __copyet_ui_info "No unmanaged container images detected in standard folders."
                     printf '\n'
-                    __copyet_ui_read target_path "Path to existing container image (.sif/sandbox, Enter to cancel): " 1 || return 0
+                    __copyet_ui_read target_path "Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): " 1 || return 0
                 fi
             fi
             target_path="$(__copyet_mod_trim "$target_path")"
@@ -476,8 +478,83 @@ __copyet_cmd_create() {
             fi
 
             if ! __copyet_detect_adopt_target "$target_path"; then
-                __copyet_ui_err "$__COPYET_ADOPT_HINT"
-                return 1
+                # If user entered a plain directory, scan 1 level deep and show a picker
+                local scan_dir="$target_path"
+                if [ "$scan_dir" = "~" ]; then
+                    scan_dir="${HOME:-}"
+                elif [[ "$scan_dir" == \~/* ]]; then
+                    scan_dir="${HOME:-}/${scan_dir#\~/}"
+                fi
+
+                if [ -d "$scan_dir" ]; then
+                    local resolved_scan=""
+                    if resolved_scan="$(cd -L -- "$scan_dir" 2>/dev/null && pwd -L)"; then
+                        scan_dir="$resolved_scan"
+                    fi
+                    __copyet_detect_scan_dir_targets "$scan_dir" "$domain" "$adopt_mod_root"
+
+                    if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
+                        local d_disp="$scan_dir"
+                        if [ -n "${HOME:-}" ] && [[ "$d_disp" == "${HOME}/"* ]]; then
+                            local tilde='~'
+                            d_disp="${tilde}/${d_disp#"${HOME}/"}"
+                        fi
+                        printf '\n'
+                        if [ "$domain" = "python" ]; then
+                            __copyet_ui_header "Unmanaged Python environments in ${d_disp}:"
+                        else
+                            __copyet_ui_header "Unmanaged container images in ${d_disp}:"
+                        fi
+
+                        local d_idx=0 d_limit="${#__COPYET_UNMANAGED_PATHS[@]}" d_base=""
+                        [ "$d_limit" -gt 30 ] && d_limit=30
+                        for ((d_idx = 0; d_idx < d_limit; d_idx++)); do
+                            d_base="$(basename -- "${__COPYET_UNMANAGED_PATHS[$d_idx]}")"
+                            __copyet_ui_info "($((d_idx + 1))) ${d_base}  $(__copyet_ui_type_badge "${__COPYET_UNMANAGED_TYPES[$d_idx]}")"
+                        done
+                        if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$d_limit" ]; then
+                            __copyet_ui_info "... showing ${d_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter direct path for others)"
+                        fi
+                        if [ "${__COPYET_UNMANAGED_MANAGED_COUNT:-0}" -gt 0 ]; then
+                            __copyet_ui_info "(${__COPYET_UNMANAGED_MANAGED_COUNT} already registered in copyet — hidden; pass a direct path to add another module)"
+                        fi
+                        __copyet_ui_info "(0) Cancel"
+
+                        local dir_sel=""
+                        printf '\n'
+                        __copyet_ui_prompt "Select target [0-${d_limit}]: "
+                        IFS= read -r dir_sel || { __copyet_ui_info "Cancelled."; return 0; }
+                        dir_sel="$(__copyet_mod_trim "$dir_sel")"
+                        case "$dir_sel" in
+                            0|cancel|exit|quit|"")
+                                __copyet_ui_info "Cancelled."
+                                return 0
+                                ;;
+                        esac
+                        if [[ ! "$dir_sel" =~ ^[0-9]+$ ]] || [ "$dir_sel" -lt 1 ] || [ "$dir_sel" -gt "$d_limit" ]; then
+                            __copyet_ui_err "Invalid selection: '${dir_sel}'"
+                            return 1
+                        fi
+                        target_path="${__COPYET_UNMANAGED_PATHS[$((dir_sel - 1))]}"
+                        if ! __copyet_detect_adopt_target "$target_path"; then
+                            __copyet_ui_err "$__COPYET_ADOPT_HINT"
+                            return 1
+                        fi
+                    elif [ "${__COPYET_UNMANAGED_MANAGED_COUNT:-0}" -gt 0 ]; then
+                        __copyet_ui_err "All ${__COPYET_UNMANAGED_MANAGED_COUNT} target(s) in '${scan_dir}' are already registered in copyet. Enter a direct file/env path to create another module."
+                        return 1
+                    else
+                        if [ "$domain" = "python" ]; then
+                            __copyet_ui_err "No Conda or Python venv environments found in '${scan_dir}'."
+                        else
+                            __copyet_ui_err "No Apptainer/Singularity images (.sif/.simg or sandbox) found in '${scan_dir}'."
+                        fi
+                        return 1
+                    fi
+                else
+                    __copyet_ui_err "$__COPYET_ADOPT_HINT"
+                    return 1
+                fi
             fi
 
             target_path="$__COPYET_ADOPT_RESOLVED_PATH"

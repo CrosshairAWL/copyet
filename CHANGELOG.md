@@ -6,13 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- `pyet create` adopt directory browsing: entering a folder path (instead of a direct `.sif` file or env directory) now scans 1 level deep and shows a numbered picker of unmanaged container images or Python environments inside it (and includes `<global-prefix>/envs` and `<global-prefix>/images` when `--global` is active).
+
 ### Changed
 - Renamed `bin/copyet-install` → `bin/copyet-setup` to reflect its full install/update/stage/rollback/uninstall lifecycle without colliding with `pyet manage`.
 - Simplified global interactive prefix menu to `/opt/copyet` and custom path (showing parent-directory examples like `/opt`, `/shared/apps` to highlight `/copyet` auto-append), and removed site-specific phrasing across scripts, docs, and tests.
 - Global `uninstall --purge` now removes empty `envs/`, `images/`, and `<prefix>` directories automatically while still preserving non-empty `envs/` or `images/`.
+- Optimized unmanaged adopt discovery (`lib/providers/detect.sh`) with a single-pass `awk` `[runtime] env_path` extractor, `O(1)` associative-array lookups, and extension-first `.sif`/`.simg` checks to stay fast across large module trees on NFS.
 
 ### Fixed
 - `bin/copyet-setup`: Fixed global release permissions (`mktemp -d` created `0700` release directories) by applying `chmod -R a+rX` to staged global releases, `755` to `bin/*` and container shims, and world-readable permissions to global prefix directories and `etc/copyet.conf` even under restrictive `umask`.
+- `lib/providers/detect.sh`: Fixed managed-path collection to scan all `COPYET_MODULEPATH` roots (`__copyet_registry_get_roots`) so targets registered in other tiers/categories are properly recognized as already managed.
 
 ## [0.3.0] - 2026-12-17
 
