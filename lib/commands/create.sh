@@ -123,8 +123,7 @@ __copyet_create_pick_provider_interactive() {
 
     while true; do
         printf '\n'
-        __copyet_ui_prompt "$p_prompt"
-        if ! IFS= read -r choice; then
+        if ! __copyet_ui_read choice "$p_prompt" 0; then
             __copyet_ui_was_interrupted && return 12
             return 11
         fi
@@ -654,8 +653,7 @@ __copyet_cmd_create() {
                     local act_prompt="Select [0-4]: "
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "$act_prompt"
-                        if ! IFS= read -r action_sel; then
+                        if ! __copyet_ui_read action_sel "$act_prompt" 0; then
                             if __copyet_ui_was_interrupted; then
                                 wiz_abort_msg="Cancelled."
                             else
@@ -743,8 +741,7 @@ __copyet_cmd_create() {
                     local py_kind="" picked_type=""
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "Select [0-2]: "
-                        if ! IFS= read -r py_kind; then
+                        if ! __copyet_ui_read py_kind "Select [0-2]: " 0; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"
@@ -848,8 +845,7 @@ __copyet_cmd_create() {
                     local ch_sel="" custom_ch="" ch_item="" ch_done=0
                     while [ "$ch_done" -eq 0 ]; do
                         printf '\n'
-                        __copyet_ui_prompt "Select [0-3] (default 1): "
-                        if ! IFS= read -r ch_sel; then
+                        if ! __copyet_ui_read ch_sel "Select [0-3] (default 1): " 0; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"
@@ -1116,8 +1112,7 @@ __copyet_cmd_create() {
                                 local dir_sel=""
                                 while true; do
                                     printf '\n'
-                                    __copyet_ui_prompt "Select target [0-${d_limit}]: "
-                                    if ! IFS= read -r dir_sel; then
+                                    if ! __copyet_ui_read dir_sel "Select target [0-${d_limit}]: " 0; then
                                         wiz_abort_msg="Cancelled."
                                         wiz_abort_rc=0
                                         step="ABORT"
@@ -1170,8 +1165,7 @@ __copyet_cmd_create() {
                         if [ -t 0 ]; then
                             local err_pause=""
                             printf '\n'
-                            __copyet_ui_prompt "Press Enter to try another path (or '0' to go back): "
-                            if ! IFS= read -r err_pause; then
+                            if ! __copyet_ui_read err_pause "Press Enter to try another path (or '0' to go back): " 0; then
                                 wiz_abort_msg="Cancelled."
                                 wiz_abort_rc=0
                                 break
@@ -1249,8 +1243,7 @@ __copyet_cmd_create() {
                         local conf_ans="" ap_back=0 ap_reask=0
                         while true; do
                             printf '\n'
-                            __copyet_ui_prompt "Confirm provider? [Y/n]: "
-                            if ! IFS= read -r conf_ans; then
+                            if ! __copyet_ui_read conf_ans "Confirm provider? [Y/n]: " 0; then
                                 wiz_abort_msg="Cancelled."
                                 wiz_abort_rc=0
                                 step="ABORT"
@@ -1346,24 +1339,42 @@ __copyet_cmd_create() {
                     if [ -d "$check_root" ]; then
                         __copyet_registry_scan_root "$check_root" >/dev/null 2>&1 || true
                         if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
-                            local existing_summary="" ex_id="" ex_cnt=0
-                            for ex_id in "${__COPYET_SCAN_IDS[@]}"; do
-                                if [ "$ex_cnt" -ge 12 ]; then
-                                    existing_summary="${existing_summary}, ... (+$(( ${#__COPYET_SCAN_IDS[@]} - ex_cnt )) more)"
-                                    break
+                            local ex_total="${#__COPYET_SCAN_IDS[@]}"
+                            local ex_limit="$ex_total"
+                            [ "$ex_limit" -gt 12 ] && ex_limit=12
+                            local ex_idx=0 ex_lbl="" ex_type="" ex_max_w=18
+                            local ex_labels=() ex_types=()
+
+                            for ((ex_idx = 0; ex_idx < ex_limit; ex_idx++)); do
+                                ex_lbl="${__COPYET_SCAN_IDS[$ex_idx]}"
+                                [ "${__COPYET_SCAN_IS_DEFAULT[$ex_idx]:-0}" -eq 1 ] && ex_lbl="${ex_lbl} (D)"
+                                ex_type=""
+                                if __copyet_mod_read_meta "${__COPYET_SCAN_FILES[$ex_idx]}" 2>/dev/null; then
+                                    ex_type="$__COPYET_META_TYPE"
                                 fi
-                                if [ -z "$existing_summary" ]; then
-                                    existing_summary="$ex_id"
-                                else
-                                    existing_summary="${existing_summary}, ${ex_id}"
-                                fi
-                                ex_cnt=$((ex_cnt + 1))
+                                [ "${#ex_lbl}" -gt "$ex_max_w" ] && ex_max_w="${#ex_lbl}"
+                                ex_labels+=("$ex_lbl")
+                                ex_types+=("$ex_type")
                             done
-                            [ "$is_global" -eq 0 ] && printf '\n'
-                            __copyet_ui_info "Existing modules: ${existing_summary}"
+
+                            printf '\n'
+                            __copyet_ui_header "Existing modules (${ex_total}):"
+                            for ((ex_idx = 0; ex_idx < ex_limit; ex_idx++)); do
+                                if [ -n "${ex_types[$ex_idx]}" ]; then
+                                    printf '|   %-*s  %s\n' "$ex_max_w" "${ex_labels[$ex_idx]}" \
+                                        "$(__copyet_ui_type_badge "${ex_types[$ex_idx]}")"
+                                else
+                                    printf '|   %s\n' "${ex_labels[$ex_idx]}"
+                                fi
+                            done
+                            if [ "$ex_total" -gt "$ex_limit" ]; then
+                                printf '|   %s... (+%d more)%s\n' \
+                                    "${__COPYET_C_DIM:-}" "$((ex_total - ex_limit))" "${__COPYET_C_RESET:-}"
+                            fi
                         fi
                     fi
 
+                    printf '\n'
                     if [ -n "$mod_name" ]; then
                         __copyet_ui_nav_line "sub" "(Enter to keep '${mod_name}')"
                     else
@@ -1467,8 +1478,7 @@ __copyet_cmd_create() {
                     local path_sel="" st_done=0
                     while [ "$st_done" -eq 0 ]; do
                         printf '\n'
-                        __copyet_ui_prompt "Select [0-2] (default 1): "
-                        if ! IFS= read -r path_sel; then
+                        if ! __copyet_ui_read path_sel "Select [0-2] (default 1): " 0; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"
@@ -1603,8 +1613,7 @@ __copyet_cmd_create() {
                     local def_in="" def_back=0
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "Set as default version for '${mod_name%%/*}'? ${def_hint}: "
-                        if ! IFS= read -r def_in; then
+                        if ! __copyet_ui_read def_in "Set as default version for '${mod_name%%/*}'? ${def_hint}: " 0; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"
@@ -1661,8 +1670,7 @@ __copyet_cmd_create() {
                     local rev_in="" rev_back=0
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "Proceed [0-1] (default 1, or '0' to edit): "
-                        if ! IFS= read -r rev_in; then
+                        if ! __copyet_ui_read rev_in "Proceed [0-1] (default 1, or '0' to edit): " 0; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"

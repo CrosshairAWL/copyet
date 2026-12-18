@@ -662,8 +662,7 @@ __copyet_registry_pick_scope_only() {
     local scope_sel=""
     while true; do
         printf '\n'
-        __copyet_ui_prompt "Select scope [0-2] (default 1): "
-        if ! IFS= read -r scope_sel; then
+        if ! __copyet_ui_read scope_sel "Select scope [0-2] (default 1): " 0; then
             if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
                 return 12
             fi
@@ -780,8 +779,7 @@ __copyet_registry_pick_global_cat_interactive() {
         [ -n "$current_cat" ] && prompt_suffix=" (Enter to keep '${current_cat}')"
         while true; do
             printf '\n'
-            __copyet_ui_prompt "Select category [${hint}]${prompt_suffix}: "
-            if ! IFS= read -r cat_sel; then
+            if ! __copyet_ui_read cat_sel "Select category [${hint}]${prompt_suffix}: " 0; then
                 if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
                     return 12
                 fi

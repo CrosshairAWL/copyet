@@ -247,28 +247,38 @@ __copyet_ui_prompt() {
 
 # Reads a line into caller variable name via printf -v.
 # When enable_readline=1 on an interactive TTY, enables Readline (<TAB> paths + arrows).
+# Returns 0 on input, 1 on EOF/error, 130 if interrupted (Ctrl-C / SIGTERM).
 __copyet_ui_read() {
-    local out_var="$1"
-    local prompt_text="$2"
-    local enable_readline="${3:-0}"
-    local reply=""
+    local __ui_out="$1"
+    local __ui_prompt="$2"
+    local __ui_rl="${3:-0}"
+    local __ui_reply="" __ui_rc=0
 
-    if [ "$enable_readline" -eq 1 ] && [ -t 0 ]; then
-        local rl_prompt="$prompt_text"
-        if [ -n "${__COPYET_C_CYAN:-}" ]; then
-            rl_prompt=$'\001'"${__COPYET_C_BOLD}${__COPYET_C_CYAN}"$'\002'"${prompt_text}"$'\001'"${__COPYET_C_RESET}"$'\002'
-        fi
-        if ! IFS= read -er -p "$rl_prompt" reply; then
-            return 1
-        fi
-    else
-        __copyet_ui_prompt "$prompt_text"
-        if ! IFS= read -r reply; then
-            return 1
-        fi
+    if __copyet_ui_was_interrupted; then
+        return 130
     fi
 
-    printf -v "$out_var" '%s' "$reply"
+    __COPYET_UI_IN_READ=1
+    if [ "$__ui_rl" -eq 1 ] && [ -t 0 ]; then
+        local __ui_rl_prompt="$__ui_prompt"
+        if [ -n "${__COPYET_C_CYAN:-}" ]; then
+            __ui_rl_prompt=$'\001'"${__COPYET_C_BOLD}${__COPYET_C_CYAN}"$'\002'"${__ui_prompt}"$'\001'"${__COPYET_C_RESET}"$'\002'
+        fi
+        IFS= read -er -p "$__ui_rl_prompt" __ui_reply || __ui_rc=$?
+    else
+        __copyet_ui_prompt "$__ui_prompt"
+        IFS= read -r __ui_reply || __ui_rc=$?
+    fi
+    __COPYET_UI_IN_READ=0
+
+    if __copyet_ui_was_interrupted; then
+        return 130
+    fi
+    if [ "$__ui_rc" -ne 0 ]; then
+        return 1
+    fi
+
+    printf -v "$__ui_out" '%s' "$__ui_reply"
     return 0
 }
 
@@ -340,9 +350,8 @@ __copyet_ui_confirm() {
         hint="[Y/n]"
     fi
 
-    __copyet_ui_prompt "${prompt} ${hint}: "
-    if ! IFS= read -r reply; then
-        reply=""
+    if ! __copyet_ui_read reply "${prompt} ${hint}: " 0; then
+        return 1
     fi
 
     if [ -z "$reply" ]; then
@@ -396,6 +405,8 @@ __copyet_ui_alt_on_signal() {
     if [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 1 ]; then
         printf '\033[?1049l'
         __COPYET_UI_ALT_ACTIVE=0
+    elif [ -t 1 ]; then
+        printf '\n'
     fi
 }
 
@@ -407,9 +418,10 @@ __copyet_ui_alt_enter() {
 
     if [ "$depth" -eq 0 ]; then
         __COPYET_UI_ALT_INTERRUPTED=0
+        __COPYET_UI_IN_READ=0
         __COPYET_UI_ALT_SAVED_INT="$(trap -p INT || true)"
         __COPYET_UI_ALT_SAVED_TERM="$(trap -p TERM || true)"
-        trap '__copyet_ui_alt_on_signal' INT TERM
+        trap 'if [ "${__COPYET_UI_IN_READ:-0}" -eq 1 ]; then __COPYET_UI_IN_READ=0; __copyet_ui_alt_on_signal; return 130; else __copyet_ui_alt_on_signal; fi' INT TERM
         if __copyet_ui_alt_supported; then
             __COPYET_UI_ALT_WANTED=1
             __COPYET_UI_ALT_ACTIVE=1
@@ -459,6 +471,7 @@ __copyet_ui_alt_leave() {
     fi
     __COPYET_UI_ALT_DEPTH=0
     __COPYET_UI_ALT_WANTED=0
+    __COPYET_UI_IN_READ=0
     unset __COPYET_UI_ALT_SAVED_INT __COPYET_UI_ALT_SAVED_TERM
     return 0
 }

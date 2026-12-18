@@ -563,6 +563,30 @@ test_ui_wrapping() {
     ")"
     assert_contains "$nav_col_out" $'\033[1m\033[36m(0)\033[0m Back' "sub nav line highlights (0) in bold cyan"
     assert_contains "$nav_col_out" $'\033[1m\033[36m(Ctrl-C)\033[0m Cancel' "sub nav line highlights (Ctrl-C) in bold cyan"
+
+    # Interrupt handling: __copyet_ui_read must return 130 immediately when interrupted
+    # (never fall through with empty string), and __copyet_ui_confirm must return 1 (not default 'y')
+    local int_out=""
+    int_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_alt_enter
+        __copyet_ui_alt_on_signal
+        val='untouched'
+        rc=0
+        __copyet_ui_read val 'Prompt: ' 0 <<<'ignored' || rc=\$?
+        echo \"READ_RC=\$rc VAL=\$val\"
+        crc=0
+        __copyet_ui_confirm 'Proceed?' 'y' <<<'' || crc=\$?
+        echo \"CONF_RC=\$crc\"
+        __copyet_ui_alt_leave
+        echo \"IN_READ=\${__COPYET_UI_IN_READ:-unset}\"
+        echo \"TRAP=[\$(trap -p INT)]\"
+    ")"
+    assert_contains "$int_out" "READ_RC=130 VAL=untouched" "__copyet_ui_read returns 130 without modifying output var when interrupted"
+    assert_contains "$int_out" "CONF_RC=1" "__copyet_ui_confirm returns 1 (never accepts default y) when interrupted"
+    assert_contains "$int_out" "IN_READ=0" "__copyet_ui_alt_leave resets __COPYET_UI_IN_READ"
+    assert_contains "$int_out" "TRAP=[]" "__copyet_ui_alt_leave restores caller INT trap cleanly"
 }
 
 test_hot_reload_on_update() {

@@ -300,8 +300,7 @@ __copyet_manage_pick_module_interactive() {
 
     while true; do
         printf '\n'
-        __copyet_ui_prompt "$prompt_str"
-        if ! IFS= read -r choice; then
+        if ! __copyet_ui_read choice "$prompt_str" 0; then
             if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
                 return 12
             fi
@@ -443,8 +442,10 @@ __copyet_manage_edit_lmod_menu() {
         __copyet_ui_info "(4) Remove an existing Lmod dependency"
         __copyet_ui_info "(0) Back"
         printf '\n'
-        __copyet_ui_prompt "Select [0-4] (default 0): "
-        IFS= read -r sub || return 0
+        if ! __copyet_ui_read sub "Select [0-4] (default 0): " 0; then
+            __copyet_ui_was_interrupted && return 12
+            return 0
+        fi
         sub="$(__copyet_mod_trim "$sub")"
         [ -n "$sub" ] || sub="0"
 
@@ -465,8 +466,10 @@ __copyet_manage_edit_lmod_menu() {
             2)
                 local flt="" picks="" p=""
                 printf '\n'
-                __copyet_ui_prompt "Filter pattern (e.g. cuda, mpi, or Enter for all): "
-                IFS= read -r flt || continue
+                if ! __copyet_ui_read flt "Filter pattern (e.g. cuda, mpi, or Enter for all): " 1; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 flt="$(__copyet_mod_trim "$flt")"
                 [ -n "$flt" ] || flt="."
                 if ! __copyet_manage_scan_lmod_avail "$flt"; then
@@ -489,8 +492,10 @@ __copyet_manage_edit_lmod_menu() {
                     __copyet_ui_info "... showing ${show_max} of ${total} matches (enter a narrower filter to see more)"
                 fi
                 printf '\n'
-                __copyet_ui_prompt "Select number(s) (space-separated, Enter to cancel): "
-                IFS= read -r picks || continue
+                if ! __copyet_ui_read picks "Select number(s) (space-separated, Enter to cancel): " 0; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 local pick_arr=()
                 read -r -a pick_arr <<< "$picks"
                 if [ "${#pick_arr[@]}" -gt 0 ]; then
@@ -510,8 +515,10 @@ __copyet_manage_edit_lmod_menu() {
             3)
                 local manual_in=""
                 printf '\n'
-                __copyet_ui_prompt "Lmod module(s) (space-separated, e.g. CUDA/12.4.0 OpenMPI/5.0): "
-                IFS= read -r manual_in || continue
+                if ! __copyet_ui_read manual_in "Lmod module(s) (space-separated, e.g. CUDA/12.4.0 OpenMPI/5.0): " 1; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 local man_arr=()
                 read -r -a man_arr <<< "$manual_in"
                 if [ "${#man_arr[@]}" -gt 0 ]; then
@@ -531,8 +538,10 @@ __copyet_manage_edit_lmod_menu() {
                 fi
                 local rm_num="" kept_m=()
                 printf '\n'
-                __copyet_ui_prompt "Number to remove [1-${#__COPYET_MOD_DEPS_LMOD[@]}]: "
-                IFS= read -r rm_num || continue
+                if ! __copyet_ui_read rm_num "Number to remove [1-${#__COPYET_MOD_DEPS_LMOD[@]}]: " 0; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 rm_num="$(__copyet_mod_trim "$rm_num")"
                 if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "${#__COPYET_MOD_DEPS_LMOD[@]}" ]; then
                     __copyet_ui_warn "Invalid number."
@@ -579,8 +588,10 @@ __copyet_manage_edit_path_menu() {
         __copyet_ui_info "(3) Remove a PATH entry"
         __copyet_ui_info "(0) Back"
         printf '\n'
-        __copyet_ui_prompt "Select [0-3] (default 0): "
-        IFS= read -r sub || return 0
+        if ! __copyet_ui_read sub "Select [0-3] (default 0): " 0; then
+            __copyet_ui_was_interrupted && return 12
+            return 0
+        fi
         sub="$(__copyet_mod_trim "$sub")"
         [ -n "$sub" ] || sub="0"
 
@@ -591,7 +602,10 @@ __copyet_manage_edit_path_menu() {
                 [ "$sub" -eq 2 ] && kind="append"
                 while true; do
                     printf '\n'
-                    __copyet_ui_read p_in "Directory to ${kind} (e.g. \$HOME/bin; blank Enter to finish): " 1 || break
+                    if ! __copyet_ui_read p_in "Directory to ${kind} (e.g. \$HOME/bin; blank Enter to finish): " 1; then
+                        __copyet_ui_was_interrupted && return 12
+                        break
+                    fi
                     p_in="$(__copyet_mod_trim "$p_in")"
                     [ -n "$p_in" ] || break
                     if [ "$kind" = "prepend" ]; then
@@ -609,8 +623,10 @@ __copyet_manage_edit_path_menu() {
                 fi
                 local rm_num="" pre_cnt="${#__COPYET_MOD_DEPS_PATH_PREPEND[@]}"
                 printf '\n'
-                __copyet_ui_prompt "Number to remove [1-${total_p}]: "
-                IFS= read -r rm_num || continue
+                if ! __copyet_ui_read rm_num "Number to remove [1-${total_p}]: " 0; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 rm_num="$(__copyet_mod_trim "$rm_num")"
                 if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "$total_p" ]; then
                     __copyet_ui_warn "Invalid number."
@@ -659,8 +675,10 @@ __copyet_manage_edit_env_menu() {
         __copyet_ui_info "(2) Remove an env variable"
         __copyet_ui_info "(0) Back"
         printf '\n'
-        __copyet_ui_prompt "Select [0-2] (default 0): "
-        IFS= read -r sub || return 0
+        if ! __copyet_ui_read sub "Select [0-2] (default 0): " 0; then
+            __copyet_ui_was_interrupted && return 12
+            return 0
+        fi
         sub="$(__copyet_mod_trim "$sub")"
         [ -n "$sub" ] || sub="0"
 
@@ -669,7 +687,10 @@ __copyet_manage_edit_env_menu() {
             1)
                 while true; do
                     printf '\n'
-                    __copyet_ui_read kv "KEY=VALUE (e.g. HF_HOME=\$HOME/.cache/hf; blank Enter to finish): " 1 || break
+                    if ! __copyet_ui_read kv "KEY=VALUE (e.g. HF_HOME=\$HOME/.cache/hf; blank Enter to finish): " 1; then
+                        __copyet_ui_was_interrupted && return 12
+                        break
+                    fi
                     kv="$(__copyet_mod_trim "$kv")"
                     [ -n "$kv" ] || break
                     case "$kv" in
@@ -711,8 +732,10 @@ __copyet_manage_edit_env_menu() {
                 fi
                 local rm_num=""
                 printf '\n'
-                __copyet_ui_prompt "Number to remove [1-${#__COPYET_MOD_ENV_KEYS[@]}]: "
-                IFS= read -r rm_num || continue
+                if ! __copyet_ui_read rm_num "Number to remove [1-${#__COPYET_MOD_ENV_KEYS[@]}]: " 0; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 rm_num="$(__copyet_mod_trim "$rm_num")"
                 if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "${#__COPYET_MOD_ENV_KEYS[@]}" ]; then
                     __copyet_ui_warn "Invalid number."
@@ -756,8 +779,10 @@ __copyet_manage_edit_flags_menu() {
         __copyet_ui_info "(2) Remove a flag line"
         __copyet_ui_info "(0) Back"
         printf '\n'
-        __copyet_ui_prompt "Select [0-2] (default 0): "
-        IFS= read -r sub || return 0
+        if ! __copyet_ui_read sub "Select [0-2] (default 0): " 0; then
+            __copyet_ui_was_interrupted && return 12
+            return 0
+        fi
         sub="$(__copyet_mod_trim "$sub")"
         [ -n "$sub" ] || sub="0"
 
@@ -766,7 +791,10 @@ __copyet_manage_edit_flags_menu() {
             1)
                 while true; do
                     printf '\n'
-                    __copyet_ui_read fl "Flag line (blank Enter to finish): " 1 || break
+                    if ! __copyet_ui_read fl "Flag line (blank Enter to finish): " 1; then
+                        __copyet_ui_was_interrupted && return 12
+                        break
+                    fi
                     fl="$(__copyet_mod_trim "$fl")"
                     [ -n "$fl" ] || break
                     if ! __copyet_tokenize_flags "$fl"; then
@@ -784,8 +812,10 @@ __copyet_manage_edit_flags_menu() {
                 fi
                 local rm_num="" kept_f=()
                 printf '\n'
-                __copyet_ui_prompt "Number to remove [1-${#__COPYET_MOD_FLAGS_LINES[@]}]: "
-                IFS= read -r rm_num || continue
+                if ! __copyet_ui_read rm_num "Number to remove [1-${#__COPYET_MOD_FLAGS_LINES[@]}]: " 0; then
+                    __copyet_ui_was_interrupted && return 12
+                    continue
+                fi
                 rm_num="$(__copyet_mod_trim "$rm_num")"
                 if [[ ! "$rm_num" =~ ^[0-9]+$ ]] || [ "$rm_num" -lt 1 ] || [ "$rm_num" -gt "${#__COPYET_MOD_FLAGS_LINES[@]}" ]; then
                     __copyet_ui_warn "Invalid number."
@@ -862,8 +892,7 @@ __copyet_manage_edit_interactive_menu() {
         __copyet_ui_info "(0) Discard changes & exit"
 
         printf '\n'
-        __copyet_ui_prompt "Select [0-7] (default 1): "
-        if ! IFS= read -r choice; then
+        if ! __copyet_ui_read choice "Select [0-7] (default 1): " 0; then
             if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
                 return 12
             fi
@@ -875,10 +904,10 @@ __copyet_manage_edit_interactive_menu() {
         case "$choice" in
             1) return 0 ;;
             0) return 10 ;;
-            2) __copyet_manage_edit_lmod_menu ;;
-            3) __copyet_manage_edit_path_menu ;;
-            4) __copyet_manage_edit_env_menu ;;
-            5) __copyet_manage_edit_flags_menu ;;
+            2) __copyet_manage_edit_lmod_menu; __copyet_ui_was_interrupted && return 12 ;;
+            3) __copyet_manage_edit_path_menu; __copyet_ui_was_interrupted && return 12 ;;
+            4) __copyet_manage_edit_env_menu; __copyet_ui_was_interrupted && return 12 ;;
+            5) __copyet_manage_edit_flags_menu; __copyet_ui_was_interrupted && return 12 ;;
             6)
                 printf '\n'
                 if __copyet_ui_read reply "Tags [${__COPYET_MOD_TAGS:-<none>}] (Enter to keep, '-' to clear): " 1; then
@@ -888,6 +917,8 @@ __copyet_manage_edit_interactive_menu() {
                     elif [ -n "$reply" ]; then
                         __copyet_mod_parse_tags "$reply"
                     fi
+                elif __copyet_ui_was_interrupted; then
+                    return 12
                 fi
 
                 printf '\n'
@@ -898,6 +929,8 @@ __copyet_manage_edit_interactive_menu() {
                     elif [ -n "$reply" ]; then
                         __COPYET_MOD_INFO="$reply"
                     fi
+                elif __copyet_ui_was_interrupted; then
+                    return 12
                 fi
                 ;;
             7)
@@ -1240,8 +1273,7 @@ __copyet_manage_rename_interactive() {
             printf '\n'
 
             local r_sel=""
-            __copyet_ui_prompt "Select [0-3] (default 1): "
-            if ! IFS= read -r r_sel; then
+            if ! __copyet_ui_read r_sel "Select [0-3] (default 1): " 0; then
                 __copyet_ui_was_interrupted && return 12
                 return 0
             fi
@@ -1674,8 +1706,7 @@ __copyet_manage_delete() {
             __copyet_ui_info "(2) Delete permanently            (remove module AND ${env_path:-none})"
             __copyet_ui_nav_line "sub"
             printf '\n'
-            __copyet_ui_prompt "Select [0-2] (default 0): "
-            if ! IFS= read -r del_choice; then
+            if ! __copyet_ui_read del_choice "Select [0-2] (default 0): " 0; then
                 __copyet_ui_alt_leave
                 if __copyet_ui_was_interrupted; then
                     __copyet_ui_clear_interrupted
@@ -1719,8 +1750,13 @@ __copyet_manage_delete() {
             "  Target : ${env_path:-<none>}" \
             "${c_red}This action CANNOT be undone.${c_rst}"
         printf '\n'
-        __copyet_ui_prompt "Type 'yes' to confirm permanent deletion (Enter to cancel): "
-        IFS= read -r danger_reply || danger_reply=""
+        __copyet_ui_read danger_reply "Type 'yes' to confirm permanent deletion (Enter to cancel): " 0 || danger_reply=""
+        if __copyet_ui_was_interrupted; then
+            __copyet_ui_alt_leave
+            __copyet_ui_clear_interrupted
+            __copyet_ui_info "Cancelled — nothing was deleted."
+            return 0
+        fi
         danger_reply="$(__copyet_mod_trim "$danger_reply")"
         if [ "$danger_reply" != "yes" ]; then
             __copyet_ui_alt_leave
@@ -1844,8 +1880,7 @@ __copyet_manage_pick_writable_cat_from_list() {
 
     while true; do
         printf '\n'
-        __copyet_ui_prompt "${prompt_label} [0-${count}]: "
-        if ! IFS= read -r sel; then
+        if ! __copyet_ui_read sel "${prompt_label} [0-${count}]: " 0; then
             __copyet_ui_was_interrupted && return 12
             return 11
         fi
@@ -1894,8 +1929,7 @@ __copyet_manage_categories_interactive() {
         local act_choice=""
         while true; do
             printf '\n'
-            __copyet_ui_prompt "Select action [0-${max_c}]: "
-            if ! IFS= read -r c_sel; then
+            if ! __copyet_ui_read c_sel "Select action [0-${max_c}]: " 0; then
                 __copyet_ui_was_interrupted && return 12
                 return 11
             fi
@@ -2240,8 +2274,7 @@ __copyet_cmd_manage() {
                     local act_p="Select action [0-4]: "
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "$act_p"
-                        if ! IFS= read -r menu_sel; then
+                        if ! __copyet_ui_read menu_sel "$act_p" 0; then
                             if __copyet_ui_was_interrupted; then
                                 mg_exit_msg="Cancelled."
                             else
@@ -2522,8 +2555,7 @@ __copyet_cmd_manage() {
             else
                 if [ -z "$new_mod" ] && [ -n "$target_mod" ] && [ -t 0 ]; then
                     printf '\n'
-                    __copyet_ui_prompt "New module name (e.g., app/2.0): "
-                    IFS= read -r new_mod || return 1
+                    __copyet_ui_read new_mod "New module name (e.g., app/2.0): " 1 || return 1
                     new_mod="$(__copyet_mod_trim "$new_mod")"
                 fi
                 __copyet_manage_rename "$__COPYET_EM_ROOT" "$target_mod" "$new_mod" "$rename_target" "$auto_yes"
