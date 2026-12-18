@@ -4,7 +4,9 @@ All notable changes to `copyet` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-19
+
+Alt-screen (ATM mode) with breadcrumbs and live draft summary across interactive `pyet create`/`pyet manage`, newest-first version sorting, instant single-`Ctrl-C` prompt cancellation, and dynamic global category `COPYET_MODULEPATH` sync.
 
 ### Added
 - **Alt-Screen (ATM Mode), Breadcrumbs & Live Draft Summary (`lib/core/ui.sh`, `create.sh`, `manage.sh`, `registry.sh`)**:
@@ -17,6 +19,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **Newest-First Version Sorting (`lib/providers/detect.sh`, `lib/core/registry.sh`)**:
   - Software families remain alphabetical while versions within each family sort newest-first (`sort -V -r`, numeric versions before non-numeric tags) in both provider pickers (`Anaconda3/2025.06-1` before `2024.06-1`) and versioned `.copyet` listings (`pyet list` and `pyet manage`).
+- **Vertical Existing Modules List (`lib/commands/create.sh`)**:
+  - Formatted the `Existing modules (N):` preview before the `Module name` prompt as a clean vertical list with `(D)` default markers and aligned colorized runtime badges (capped at 12 rows with a dim `+N more` footer).
+
+### Fixed
+- **Single-`Ctrl-C` Prompt Cancellation & Scope Safety (`lib/core/ui.sh`, `registry.sh`, `create.sh`, `manage.sh`)**:
+  - Routed all interactive prompts, menus, and confirmations through `__copyet_ui_read` (with `__ui_*` locals to prevent `printf -v` variable shadowing in callers such as `__copyet_ui_confirm` and `manage edit`) and added a `__COPYET_UI_IN_READ` trap guard returning `130` immediately on `Ctrl-C`/`TERM` without requiring a follow-up Enter or printing spurious `[ERR]` validation errors.
+- **Dynamic Global Category `COPYET_MODULEPATH` Sync (`lib/core/registry.sh`, `create.sh`, `use.sh`)**:
+  - Creating a new global category via `(n) + Create new category` or `pyet create --global <new-cat>` now immediately registers it in `COPYET_MODULEPATH`, and auto-initialized shells automatically discover newly added global categories in `pyet list` and `pyet load` (while preserving explicit `COPYET_MODULEPATH` overrides and `pyet unuse` exclusions).
 
 ## [0.5.0] - 2026-12-17
 
