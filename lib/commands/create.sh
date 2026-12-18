@@ -50,7 +50,7 @@ __copyet_create_require_detect() {
     return 0
 }
 
-# Interactive provider picker (no default on fresh entry; supports `<` Back and Ctrl-C).
+# Interactive provider picker (no default on fresh entry; supports `0` Back and Ctrl-C).
 # Args: mod_type [cur_prov] [cur_src] [cur_mgr]
 # Returns 0 on selection, 10 on Back, 11 on EOF, 12 on Ctrl-C, 1 on error.
 __copyet_create_pick_provider_interactive() {
@@ -72,31 +72,28 @@ __copyet_create_pick_provider_interactive() {
         __copyet_ui_warn "No ${mod_type} providers auto-detected. Enter manually:"
         __copyet_ui_nav_line "sub"
         printf '\n'
-        __copyet_ui_prompt "Provider (lmod|system|local|none): "
-        if ! IFS= read -r __COPYET_EC_PROV; then
+        if ! __copyet_ui_read __COPYET_EC_PROV "Provider (lmod|system|local|none): " 1; then
             __copyet_ui_was_interrupted && return 12
             return 11
         fi
         __COPYET_EC_PROV="$(__copyet_mod_trim "$__COPYET_EC_PROV")"
-        [ "$__COPYET_EC_PROV" = "<" ] && return 10
+        [ "$__COPYET_EC_PROV" = "0" ] && return 10
 
         printf '\n'
-        __copyet_ui_prompt "Source (module name / path / none): "
-        if ! IFS= read -r __COPYET_EC_SRC; then
+        if ! __copyet_ui_read __COPYET_EC_SRC "Source (module name / path / none): " 1; then
             __copyet_ui_was_interrupted && return 12
             return 11
         fi
         __COPYET_EC_SRC="$(__copyet_mod_trim "$__COPYET_EC_SRC")"
-        [ "$__COPYET_EC_SRC" = "<" ] && return 10
+        [ "$__COPYET_EC_SRC" = "0" ] && return 10
 
         printf '\n'
-        __copyet_ui_prompt "Manager: "
-        if ! IFS= read -r __COPYET_EC_MGR; then
+        if ! __copyet_ui_read __COPYET_EC_MGR "Manager: " 1; then
             __copyet_ui_was_interrupted && return 12
             return 11
         fi
         __COPYET_EC_MGR="$(__copyet_mod_trim "$__COPYET_EC_MGR")"
-        [ "$__COPYET_EC_MGR" = "<" ] && return 10
+        [ "$__COPYET_EC_MGR" = "0" ] && return 10
         return 0
     fi
 
@@ -121,8 +118,8 @@ __copyet_create_pick_provider_interactive() {
     fi
 
     local p_count="${#__COPYET_DET_PROVIDERS[@]}"
-    local p_prompt="Select provider [1-${p_count}]: "
-    [ "$cur_idx" -ge 0 ] && p_prompt="Select provider [1-${p_count}] (current $((cur_idx + 1))): "
+    local p_prompt="Select provider [0-${p_count}]: "
+    [ "$cur_idx" -ge 0 ] && p_prompt="Select provider [0-${p_count}] (current $((cur_idx + 1))): "
 
     while true; do
         printf '\n'
@@ -140,12 +137,12 @@ __copyet_create_pick_provider_interactive() {
                 __COPYET_EC_MGR="${__COPYET_DET_MANAGERS[$cur_idx]}"
                 return 0
             fi
-            __copyet_ui_err "Selection required: enter 1-${p_count}, or '<' to go back."
+            __copyet_ui_err "Selection required: enter 1-${p_count}, or '0' to go back."
             continue
         fi
 
         case "${choice,,}" in
-            "<"|0|back)
+            0|back)
                 return 10
                 ;;
         esac
@@ -158,7 +155,7 @@ __copyet_create_pick_provider_interactive() {
             return 0
         fi
 
-        __copyet_ui_err "Invalid choice '${choice}': enter 1-${p_count}, or '<' to go back."
+        __copyet_ui_err "Invalid choice '${choice}': enter 1-${p_count}, or '0' to go back."
     done
 }
 
@@ -654,8 +651,7 @@ __copyet_cmd_create() {
                     fi
 
                     local action_sel="" new_domain="" new_mode="" new_act_lbl="" new_type=""
-                    local act_prompt="Select [1-4]: "
-                    [ "${#step_hist[@]}" -eq 0 ] && act_prompt="Select [0-4]: "
+                    local act_prompt="Select [0-4]: "
                     while true; do
                         printf '\n'
                         __copyet_ui_prompt "$act_prompt"
@@ -671,7 +667,7 @@ __copyet_cmd_create() {
                         fi
                         action_sel="$(__copyet_mod_trim "$action_sel")"
                         case "${action_sel,,}" in
-                            "<"|back)
+                            back)
                                 if [ "${#step_hist[@]}" -gt 0 ]; then
                                     step="${step_hist[$((${#step_hist[@]} - 1))]}"
                                     unset "step_hist[$((${#step_hist[@]} - 1))]"
@@ -747,7 +743,7 @@ __copyet_cmd_create() {
                     local py_kind="" picked_type=""
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "Select [1-2]: "
+                        __copyet_ui_prompt "Select [0-2]: "
                         if ! IFS= read -r py_kind; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
@@ -756,7 +752,7 @@ __copyet_cmd_create() {
                         fi
                         py_kind="$(__copyet_mod_trim "$py_kind")"
                         case "${py_kind,,}" in
-                            "<"|0|back)
+                            0|back)
                                 step="${step_hist[$((${#step_hist[@]} - 1))]}"
                                 unset "step_hist[$((${#step_hist[@]} - 1))]"
                                 break
@@ -764,7 +760,7 @@ __copyet_cmd_create() {
                             1|conda|mamba) picked_type="conda"; break ;;
                             2|venv)        picked_type="venv"; break ;;
                             *)
-                                __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or '<' to go back."
+                                __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or '0' to go back."
                                 ;;
                         esac
                     done
@@ -824,14 +820,13 @@ __copyet_cmd_create() {
 
                     local py_in=""
                     printf '\n'
-                    __copyet_ui_prompt "Python version [${def_py}]: "
-                    if ! IFS= read -r py_in; then
+                    if ! __copyet_ui_read py_in "Python version [${def_py}]: " 1; then
                         wiz_abort_msg="Cancelled."
                         wiz_abort_rc=0
                         break
                     fi
                     py_in="$(__copyet_mod_trim "$py_in")"
-                    if [ "$py_in" = "<" ]; then
+                    if [ "$py_in" = "0" ]; then
                         step="${step_hist[$((${#step_hist[@]} - 1))]}"
                         unset "step_hist[$((${#step_hist[@]} - 1))]"
                         continue
@@ -853,7 +848,7 @@ __copyet_cmd_create() {
                     local ch_sel="" custom_ch="" ch_item="" ch_done=0
                     while [ "$ch_done" -eq 0 ]; do
                         printf '\n'
-                        __copyet_ui_prompt "Select [1-3] (default 1): "
+                        __copyet_ui_prompt "Select [0-3] (default 1): "
                         if ! IFS= read -r ch_sel; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
@@ -863,7 +858,7 @@ __copyet_cmd_create() {
                         ch_sel="$(__copyet_mod_trim "$ch_sel")"
                         [ -n "$ch_sel" ] || ch_sel="1"
                         case "${ch_sel,,}" in
-                            "<"|0|back)
+                            0|back)
                                 step="${step_hist[$((${#step_hist[@]} - 1))]}"
                                 unset "step_hist[$((${#step_hist[@]} - 1))]"
                                 ch_done=2
@@ -882,17 +877,16 @@ __copyet_cmd_create() {
                                 ;;
                             3)
                                 printf '\n'
-                                __copyet_ui_prompt "Channel name(s) or URL(s) (space-separated, '<' to go back): "
-                                if ! IFS= read -r custom_ch; then
+                                if ! __copyet_ui_read custom_ch "Channel name(s) or URL(s) (space-separated, '0' to go back): " 1; then
                                     wiz_abort_msg="Cancelled."
                                     wiz_abort_rc=0
                                     step="ABORT"
                                     break
                                 fi
                                 custom_ch="$(__copyet_mod_trim "$custom_ch")"
-                                [ "$custom_ch" = "<" ] && continue
+                                [ "$custom_ch" = "0" ] && continue
                                 if [ -z "$custom_ch" ]; then
-                                    __copyet_ui_err "Enter at least one channel, or '<' to go back."
+                                    __copyet_ui_err "Enter at least one channel, or '0' to go back."
                                     continue
                                 fi
                                 conda_channels=()
@@ -919,7 +913,7 @@ __copyet_cmd_create() {
                                 ch_done=1
                                 ;;
                             *)
-                                __copyet_ui_err "Invalid choice '${ch_sel}': enter 1-3, or '<' to go back."
+                                __copyet_ui_err "Invalid choice '${ch_sel}': enter 1-3, or '0' to go back."
                                 ;;
                         esac
                     done
@@ -946,15 +940,14 @@ __copyet_cmd_create() {
                     [ -n "$uri" ] && uri_prompt="Container URI [${uri}]: "
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "$uri_prompt"
-                        if ! IFS= read -r uri_in; then
+                        if ! __copyet_ui_read uri_in "$uri_prompt" 1; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"
                             break
                         fi
                         uri_in="$(__copyet_mod_trim "$uri_in")"
-                        if [ "$uri_in" = "<" ]; then
+                        if [ "$uri_in" = "0" ]; then
                             step="${step_hist[$((${#step_hist[@]} - 1))]}"
                             unset "step_hist[$((${#step_hist[@]} - 1))]"
                             uri_in="__BACK__"
@@ -964,7 +957,7 @@ __copyet_cmd_create() {
                             if [ -n "$uri" ]; then
                                 break
                             fi
-                            __copyet_ui_err "Container URI is required (e.g., docker://repo/image:tag), or '<' to go back."
+                            __copyet_ui_err "Container URI is required (e.g., docker://repo/image:tag), or '0' to go back."
                             continue
                         fi
                         uri="$uri_in"
@@ -1017,22 +1010,22 @@ __copyet_cmd_create() {
                         if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$u_limit" ]; then
                             __copyet_ui_info "... showing ${u_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter path manually for others)"
                         fi
-                        __copyet_ui_info "(0) Enter custom path manually"
+                        __copyet_ui_info "(c) Enter custom path manually"
                         __copyet_ui_nav_line "sub"
 
                         local adopt_sel=""
                         printf '\n'
-                        if ! __copyet_ui_read adopt_sel "Select target [0-${u_limit}] (or type path): " 1; then
+                        if ! __copyet_ui_read adopt_sel "Select target [1-${u_limit}, c, 0] (or type path): " 1; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             break
                         fi
                         adopt_sel="$(__copyet_mod_trim "$adopt_sel")"
-                        if [ "$adopt_sel" = "<" ]; then
+                        if [ "$adopt_sel" = "0" ]; then
                             step="${step_hist[$((${#step_hist[@]} - 1))]}"
                             unset "step_hist[$((${#step_hist[@]} - 1))]"
                             continue
-                        elif [ "$adopt_sel" = "0" ] || [ -z "$adopt_sel" ]; then
+                        elif [ "${adopt_sel,,}" = "c" ] || [ -z "$adopt_sel" ]; then
                             printf '\n'
                             local manual_prompt="Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): "
                             [ "$domain" = "python" ] && manual_prompt="Path to Python env or folder to scan (Enter to cancel): "
@@ -1042,7 +1035,7 @@ __copyet_cmd_create() {
                                 break
                             fi
                             raw_target="$(__copyet_mod_trim "$raw_target")"
-                            if [ "$raw_target" = "<" ]; then
+                            if [ "$raw_target" = "0" ]; then
                                 continue
                             elif [ -z "$raw_target" ]; then
                                 wiz_abort_msg="Cancelled."
@@ -1070,7 +1063,7 @@ __copyet_cmd_create() {
                             break
                         fi
                         raw_target="$(__copyet_mod_trim "$raw_target")"
-                        if [ "$raw_target" = "<" ]; then
+                        if [ "$raw_target" = "0" ]; then
                             step="${step_hist[$((${#step_hist[@]} - 1))]}"
                             unset "step_hist[$((${#step_hist[@]} - 1))]"
                             continue
@@ -1123,7 +1116,7 @@ __copyet_cmd_create() {
                                 local dir_sel=""
                                 while true; do
                                     printf '\n'
-                                    __copyet_ui_prompt "Select target [1-${d_limit}]: "
+                                    __copyet_ui_prompt "Select target [0-${d_limit}]: "
                                     if ! IFS= read -r dir_sel; then
                                         wiz_abort_msg="Cancelled."
                                         wiz_abort_rc=0
@@ -1132,7 +1125,7 @@ __copyet_cmd_create() {
                                     fi
                                     dir_sel="$(__copyet_mod_trim "$dir_sel")"
                                     case "${dir_sel,,}" in
-                                        "<"|0|back)
+                                        0|back)
                                             at_reloop=1
                                             break
                                             ;;
@@ -1146,7 +1139,7 @@ __copyet_cmd_create() {
                                     if [[ "$dir_sel" =~ ^[0-9]+$ ]] && [ "$dir_sel" -ge 1 ] && [ "$dir_sel" -le "$d_limit" ]; then
                                         break
                                     fi
-                                    __copyet_ui_err "Invalid choice '${dir_sel}': enter 1-${d_limit}, or '<' to go back."
+                                    __copyet_ui_err "Invalid choice '${dir_sel}': enter 1-${d_limit}, or '0' to go back."
                                 done
                                 [ "$step" = "ABORT" ] && break
                                 [ "$at_reloop" -eq 1 ] && continue
@@ -1177,13 +1170,13 @@ __copyet_cmd_create() {
                         if [ -t 0 ]; then
                             local err_pause=""
                             printf '\n'
-                            __copyet_ui_prompt "Press Enter to try another path (or '<' to go back): "
+                            __copyet_ui_prompt "Press Enter to try another path (or '0' to go back): "
                             if ! IFS= read -r err_pause; then
                                 wiz_abort_msg="Cancelled."
                                 wiz_abort_rc=0
                                 break
                             fi
-                            if [ "$(__copyet_mod_trim "$err_pause")" = "<" ]; then
+                            if [ "$(__copyet_mod_trim "$err_pause")" = "0" ]; then
                                 step="${step_hist[$((${#step_hist[@]} - 1))]}"
                                 unset "step_hist[$((${#step_hist[@]} - 1))]"
                             fi
@@ -1265,7 +1258,7 @@ __copyet_cmd_create() {
                             fi
                             conf_ans="$(__copyet_mod_trim "$conf_ans")"
                             case "${conf_ans,,}" in
-                                "<"|back)
+                                0|back)
                                     ap_back=1
                                     break
                                     ;;
@@ -1294,7 +1287,7 @@ __copyet_cmd_create() {
                                     break
                                     ;;
                                 *)
-                                    __copyet_ui_err "Enter 'y', 'n', or '<' to go back."
+                                    __copyet_ui_err "Enter 'y', 'n', or '0' to go back."
                                     ;;
                             esac
                         done
@@ -1382,15 +1375,14 @@ __copyet_cmd_create() {
                     [ -n "$mod_name" ] && mn_prompt="Module name [${mod_name}]: "
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "$mn_prompt"
-                        if ! IFS= read -r mn_in; then
+                        if ! __copyet_ui_read mn_in "$mn_prompt" 1; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
                             step="ABORT"
                             break
                         fi
                         mn_in="$(__copyet_mod_trim "$mn_in")"
-                        if [ "$mn_in" = "<" ]; then
+                        if [ "$mn_in" = "0" ]; then
                             mn_back=1
                             break
                         fi
@@ -1475,7 +1467,7 @@ __copyet_cmd_create() {
                     local path_sel="" st_done=0
                     while [ "$st_done" -eq 0 ]; do
                         printf '\n'
-                        __copyet_ui_prompt "Select [1-2] (default 1): "
+                        __copyet_ui_prompt "Select [0-2] (default 1): "
                         if ! IFS= read -r path_sel; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
@@ -1485,7 +1477,7 @@ __copyet_cmd_create() {
                         path_sel="$(__copyet_mod_trim "$path_sel")"
                         [ -n "$path_sel" ] || path_sel="1"
                         case "${path_sel,,}" in
-                            "<"|0|back)
+                            0|back)
                                 step="${step_hist[$((${#step_hist[@]} - 1))]}"
                                 unset "step_hist[$((${#step_hist[@]} - 1))]"
                                 st_done=2
@@ -1498,7 +1490,7 @@ __copyet_cmd_create() {
                                 ;;
                             2)
                                 local cpath_in=""
-                                local cpath_prompt="Custom path ('<' to go back): "
+                                local cpath_prompt="Custom path ('0' to go back): "
                                 [ -n "$custom_target_path" ] && cpath_prompt="Custom path [${custom_target_path}]: "
                                 printf '\n'
                                 if ! __copyet_ui_read cpath_in "$cpath_prompt" 1; then
@@ -1508,12 +1500,12 @@ __copyet_cmd_create() {
                                     break
                                 fi
                                 cpath_in="$(__copyet_mod_trim "$cpath_in")"
-                                [ "$cpath_in" = "<" ] && continue
+                                [ "$cpath_in" = "0" ] && continue
                                 if [ -z "$cpath_in" ]; then
                                     if [ -n "$custom_target_path" ]; then
                                         cpath_in="$custom_target_path"
                                     else
-                                        __copyet_ui_err "Custom path cannot be empty (or enter '<' to go back)."
+                                        __copyet_ui_err "Custom path cannot be empty (or enter '0' to go back)."
                                         continue
                                     fi
                                 fi
@@ -1523,7 +1515,7 @@ __copyet_cmd_create() {
                                 st_done=1
                                 ;;
                             *)
-                                __copyet_ui_err "Invalid choice '${path_sel}': enter 1, 2, or '<' to go back."
+                                __copyet_ui_err "Invalid choice '${path_sel}': enter 1, 2, or '0' to go back."
                                 ;;
                         esac
                     done
@@ -1545,14 +1537,13 @@ __copyet_cmd_create() {
                     local tags_prompt="Optional tags (comma-separated, Enter to skip): "
                     [ -n "$tags" ] && tags_prompt="Optional tags [${tags}]: "
                     printf '\n'
-                    __copyet_ui_prompt "$tags_prompt"
-                    if ! IFS= read -r tags_in; then
+                    if ! __copyet_ui_read tags_in "$tags_prompt" 1; then
                         wiz_abort_msg="Cancelled."
                         wiz_abort_rc=0
                         break
                     fi
                     tags_in="$(__copyet_mod_trim "$tags_in")"
-                    if [ "$tags_in" = "<" ]; then
+                    if [ "$tags_in" = "0" ]; then
                         step="${step_hist[$((${#step_hist[@]} - 1))]}"
                         unset "step_hist[$((${#step_hist[@]} - 1))]"
                         continue
@@ -1577,14 +1568,13 @@ __copyet_cmd_create() {
                     local info_prompt="Short description (optional, Enter to skip): "
                     [ -n "$info_text" ] && info_prompt="Short description [${info_text}]: "
                     printf '\n'
-                    __copyet_ui_prompt "$info_prompt"
-                    if ! IFS= read -r info_in; then
+                    if ! __copyet_ui_read info_in "$info_prompt" 1; then
                         wiz_abort_msg="Cancelled."
                         wiz_abort_rc=0
                         break
                     fi
                     info_in="$(__copyet_mod_trim "$info_in")"
-                    if [ "$info_in" = "<" ]; then
+                    if [ "$info_in" = "0" ]; then
                         step="${step_hist[$((${#step_hist[@]} - 1))]}"
                         unset "step_hist[$((${#step_hist[@]} - 1))]"
                         continue
@@ -1622,7 +1612,7 @@ __copyet_cmd_create() {
                         fi
                         def_in="$(__copyet_mod_trim "$def_in")"
                         case "${def_in,,}" in
-                            "<"|back)
+                            0|back)
                                 def_back=1
                                 break
                                 ;;
@@ -1639,7 +1629,7 @@ __copyet_cmd_create() {
                                 break
                                 ;;
                             *)
-                                __copyet_ui_err "Enter 'y', 'n', or '<' to go back."
+                                __copyet_ui_err "Enter 'y', 'n', or '0' to go back."
                                 ;;
                         esac
                     done
@@ -1671,7 +1661,7 @@ __copyet_cmd_create() {
                     local rev_in="" rev_back=0
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "Proceed [1] (default 1, or '<' to edit): "
+                        __copyet_ui_prompt "Proceed [0-1] (default 1, or '0' to edit): "
                         if ! IFS= read -r rev_in; then
                             wiz_abort_msg="Cancelled."
                             wiz_abort_rc=0
@@ -1685,12 +1675,12 @@ __copyet_cmd_create() {
                                 wiz_done=1
                                 break
                                 ;;
-                            "<"|0|back|n|no)
+                            0|back|n|no)
                                 rev_back=1
                                 break
                                 ;;
                             *)
-                                __copyet_ui_err "Enter 1 to proceed, or '<' to go back."
+                                __copyet_ui_err "Enter 1 to proceed, or '0' to go back."
                                 ;;
                         esac
                     done

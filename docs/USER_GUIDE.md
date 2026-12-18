@@ -181,7 +181,7 @@ pyet unuse /share/projects/lab-a/copyet-modules
 
 ## 4. Create or Adopt Environments (`create`)
 
-Run **`pyet create`** with no arguments (or **`pyet create --global [category]`** for shared cluster modules) for the interactive wizard, or pass CLI flags for scripted workflows. On an interactive color TTY, the wizard runs in **Alt-screen mode** with a fixed **Splash card**, **Breadcrumb** (`| Path: ...`), and live **Draft summary** of choices entered so far (set `COPYET_NO_ALTSCREEN=1` or `--no-color` to force Scroll mode). Use **`(<)`** to go back and re-edit any earlier step while preserving entered values, or **`Ctrl-C`** to cancel cleanly at any time. Users with POSIX write permission to `COPYET_GLOBAL_MODULES_DIR` automatically see a **User defined (default) vs. Global** scope picker and delayed category picker right before naming; regular users go straight to their personal modules.
+Run **`pyet create`** with no arguments (or **`pyet create --global [category]`** for shared cluster modules) for the interactive wizard, or pass CLI flags for scripted workflows. On an interactive color TTY, the wizard runs in **Alt-screen mode** with a fixed **Splash card**, **Breadcrumb** (`| Path: ...`), and live **Draft summary** of choices entered so far (set `COPYET_NO_ALTSCREEN=1` or `--no-color` to force Scroll mode). Enter **`0`** to go back and re-edit any earlier step while preserving entered values, or **`Ctrl-C`** to cancel cleanly at any time. Users with POSIX write permission to `COPYET_GLOBAL_MODULES_DIR` automatically see a **User defined (default) vs. Global** scope picker and delayed category picker right before naming; regular users go straight to their personal modules.
 
 ### Interactive Wizard Example
 
@@ -205,15 +205,15 @@ Select [0-4]: 3
 
 | Unmanaged Python environments found:
 | (1) ~/old-envs/exp01  [conda]
-| (0) Enter custom path manually
-| (<) Back   (Ctrl-C) Cancel
+| (c) Enter custom path manually
+| (0) Back   (Ctrl-C) Cancel
 
-Select target [0-1] (or type path): 1
+Select target [1-1, c, 0] (or type path): 1
 
 | Detected target  : conda
 | Inferred history : created with mamba (~/miniforge3)
 | Matched provider : local (~/miniforge3) [mamba]
-| (<) Back   (Ctrl-C) Cancel
+| (0) Back   (Ctrl-C) Cancel
 
 Confirm provider? [Y/n]: y
 
@@ -223,8 +223,8 @@ Short description (optional, Enter to skip): Legacy experiment environment
 Set as default version for 'exp'? [y/N]: y
 
 | (1) Confirm & adopt
-| (<) Back   (Ctrl-C) Cancel
-Proceed [1] (default 1, or '<' to edit): 1
+| (0) Back   (Ctrl-C) Cancel
+Proceed [0-1] (default 1, or '0' to edit): 1
 
 | [OK] Module created: ~/.local/share/copyet/modules/exp/01.copyet
 ```
@@ -260,7 +260,7 @@ pyet create --mode adopt --path /opt/copyet/images/af2.sif \
 
 ## 5. Manage Versions, Metadata & Cleanup (`manage`)
 
-Run **`pyet manage`** for the interactive menu (`edit`, `set-default`, `rename`, `delete`, `(0) Exit`) with **Alt-screen**, **Breadcrumbs**, `(<) Back   (Ctrl-C) Cancel` sub-screen navigation, and a numbered module picker (sorted newest-first per software family, defaulting to the active module), or invoke actions directly:
+Run **`pyet manage`** for the interactive menu (`edit`, `set-default`, `rename`, `delete`, `(0) Exit`) with **Alt-screen**, **Breadcrumbs**, `(0) Back   (Ctrl-C) Cancel` sub-screen navigation, and a numbered module picker (sorted newest-first per software family, defaulting to the active module), or invoke actions directly:
 
 - **Interactive `edit`**: Menu-driven editor supporting **1-click import of Lmod modules loaded on the fly**, searchable `module avail` selection, `<TAB>`-completed `PATH` entries, multi-line `[env]` variables, container `[flags]`, tags/description, and `$EDITOR` validation.
 - **Type-aware interactive `rename`**: For Apptainer modules, choose between renaming the module only, renaming only the `.sif` file (updating `env_path`), or renaming both. For Conda and Venv modules, renames the `copyet` module name cleanly while leaving the env directory in place.

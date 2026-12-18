@@ -548,7 +548,7 @@ test_ui_wrapping() {
     ")"
     assert_contains "$nav_out" "| Path: pyet create > Global > Module name" "breadcrumb helper formats path cleanly"
     assert_contains "$nav_out" "| (0) Exit" "top nav line formats (0) Exit"
-    assert_contains "$nav_out" "| (<) Back   (Ctrl-C) Cancel" "sub nav line formats (<) Back   (Ctrl-C) Cancel"
+    assert_contains "$nav_out" "| (0) Back   (Ctrl-C) Cancel" "sub nav line formats (0) Back   (Ctrl-C) Cancel"
     if [[ "$nav_out" != *$'\033[?1049h'* ]] && [[ "$nav_out" != *$'\033[?1049l'* ]]; then
         pass "alt-screen skips ANSI alt-buffer escapes on non-TTY / --no-color"
     else
@@ -561,7 +561,7 @@ test_ui_wrapping() {
         __copyet_ui_init 1
         __copyet_ui_nav_line sub
     ")"
-    assert_contains "$nav_col_out" $'\033[1m\033[36m(<)\033[0m Back' "sub nav line highlights (<) in bold cyan"
+    assert_contains "$nav_col_out" $'\033[1m\033[36m(0)\033[0m Back' "sub nav line highlights (0) in bold cyan"
     assert_contains "$nav_col_out" $'\033[1m\033[36m(Ctrl-C)\033[0m Cancel' "sub nav line highlights (Ctrl-C) in bold cyan"
 }
 

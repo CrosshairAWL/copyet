@@ -376,7 +376,7 @@ test_create_interactive_wizard() {
 
     assert_contains "$out" "| pyet create ---" "wizard displays bordered splash card"
     assert_contains "$out" "| Path: pyet create > User" "wizard displays breadcrumb path"
-    assert_contains "$out" "(<) Back   (Ctrl-C) Cancel" "wizard displays unified Back/Cancel footer"
+    assert_contains "$out" "(0) Back   (Ctrl-C) Cancel" "wizard displays unified Back/Cancel footer"
     assert_contains "$out" "What would you like to do?" "wizard starts with Option A 2x2 menu"
     assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
     assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
@@ -447,7 +447,7 @@ test_create_interactive_wizard() {
     assert_contains "$pick_py_out" "Unmanaged Python environments found:" "adopt lists unmanaged Python environments"
     assert_contains "$pick_py_out" "${tilde}/.conda/envs/unmanaged_conda  [conda]" "adopt picker includes unmanaged Conda env"
     assert_contains "$pick_py_out" "${tilde}/venvs/unmanaged_venv  [venv]" "adopt picker includes unmanaged Python venv"
-    assert_contains "$pick_py_out" "(0) Enter custom path manually" "adopt picker offers manual path fallback"
+    assert_contains "$pick_py_out" "(c) Enter custom path manually" "adopt picker offers fixed (c) manual path fallback"
     if [[ "$pick_py_out" != *"wizconda_1.0"* ]] && [[ "$pick_py_out" != *"${tilde}/miniforge3  [conda]"* ]]; then
         pass "adopt picker filters out already-managed envs and base Conda root"
     else
@@ -623,7 +623,7 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '3\n0\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n1\n' '$shared_py' | pyet --no-color create
+            printf '3\nc\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n1\n' '$shared_py' | pyet --no-color create
         " 2>&1)"
     assert_contains "$dir_py_out" "Unmanaged Python environments in ${shared_py}:" "entering Python folder opens directory picker"
     assert_contains "$dir_py_out" "team_conda  [conda]" "Python directory picker lists Conda env"
@@ -634,26 +634,26 @@ EOF
         fail "selecting Python env from entered directory did not write module"
     fi
 
-    # Back navigation & value preservation in pyet create:
-    # Global(2) -> Action(1 Python) -> < (Back) -> Action(4 Adopt container) -> path -> y -> (n) new cat -> < (Back to cat list) ->
-    # pick 1 (core) -> name 'backnav/old' -> tags 'gpu' -> desc 'Initial desc' -> default 'n' ->
-    # at Review press '<' -> '<' (default) -> '<' (desc) -> '<' (tags) -> edit name to 'backnav/1.0' ->
-    # Enter (keep tags 'gpu') -> Enter (keep desc 'Initial desc') -> 'y' (default) -> '1' (Confirm!)
+    # Back navigation & value preservation in pyet create using bare `0` (and verifying "olala 0" does NOT trigger Back):
+    # Global(2) -> Action(1 Python) -> 0 (Back) -> Action(4 Adopt container) -> path -> y -> (n) new cat -> 0 (Back to cat list) ->
+    # pick 1 (core) -> name 'backnav/old' -> tags 'gpu' -> desc 'olala 0' -> default 'n' ->
+    # at Review press '0' -> '0' (default) -> '0' (desc) -> '0' (tags) -> edit name to 'backnav/1.0' ->
+    # Enter (keep tags 'gpu') -> Enter (keep desc 'olala 0') -> 'y' (default) -> '1' (Confirm!)
     local back_create_out=""
     back_create_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n1\n<\n4\n%s\ny\nn\n<\n1\nbacknav/old\ngpu\nInitial desc\nn\n<\n<\n<\n<\nbacknav/1.0\n\n\ny\n1\n' '${shared_sifs}/beta.sif' | pyet --no-color create
+            printf '2\n1\n0\n4\n%s\ny\nn\n0\n1\nbacknav/old\ngpu\nolala 0\nn\n0\n0\n0\n0\nbacknav/1.0\n\n\ny\n1\n' '${shared_sifs}/beta.sif' | pyet --no-color create
         " 2>&1)"
-    assert_contains "$back_create_out" "(<) Back   (Ctrl-C) Cancel" "sub-menus display unified (<) Back   (Ctrl-C) Cancel footer"
+    assert_contains "$back_create_out" "(0) Back   (Ctrl-C) Cancel" "sub-menus display unified (0) Back   (Ctrl-C) Cancel footer"
     assert_contains "$back_create_out" "Module name [backnav/old]:" "going Back shows previously entered module name"
     assert_contains "$back_create_out" "Optional tags [gpu]:" "going Back preserves previously entered tags"
-    assert_contains "$back_create_out" "Short description [Initial desc]:" "going Back preserves previously entered description"
+    assert_contains "$back_create_out" "Short description [olala 0]:" "input containing 0 ('olala 0') is preserved verbatim instead of triggering Back"
     if [ -f "${shared_glob_mods}/core/backnav/1.0.copyet" ]; then
-        pass "create multi-step < Back re-edited module name while preserving prior tags/description"
+        pass "create multi-step 0 Back re-edited module name while preserving prior tags/description"
         assert_contains "$(cat "${shared_glob_mods}/core/backnav/1.0.copyet")" "tags = gpu" "preserved tags written to re-edited module"
-        assert_contains "$(cat "${shared_glob_mods}/core/backnav/1.0.copyet")" "Initial desc" "preserved description written to re-edited module"
+        assert_contains "$(cat "${shared_glob_mods}/core/backnav/1.0.copyet")" "olala 0" "preserved 'olala 0' description written verbatim to re-edited module"
     else
         fail "create Back navigation failed: $back_create_out"
     fi

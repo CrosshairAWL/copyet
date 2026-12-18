@@ -664,17 +664,17 @@ EOF
         fail "manage categories failed deleting empty category: $gm_del"
     fi
 
-    # Back navigation in manage using `<`: Scope(2) -> (m) -> (1) Rename -> < -> (2) Edit title -> < -> < (to cat picker) -> (2) ai-ml -> (2) set-default -> < (to action menu) -> < (to cat picker) -> < (to scope) -> (0) Exit
+    # Back navigation in manage using `0`: Scope(2) -> (m) -> (1) Rename -> 0 -> (2) Edit title -> 0 -> 0 (to cat picker) -> (2) ai-ml -> (2) set-default -> 0 (to action menu) -> 0 (to cat picker) -> 0 (to scope) -> (0) Exit
     local gm_back="" gm_back_rc=0
     set +e
     gm_back="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        printf '2\nm\n1\n<\n2\n<\n<\n2\n2\n<\n<\n<\n0\n' | pyet --no-color manage
+        printf '2\nm\n1\n0\n2\n0\n0\n2\n2\n0\n0\n0\n0\n' | pyet --no-color manage
     " 2>&1)"
     gm_back_rc=$?
     set -e
-    assert_eq "$gm_back_rc" "0" "multi-level < Back navigation across manage and Manage categories exits 0 cleanly"
-    assert_contains "$gm_back" "(<) Back   (Ctrl-C) Cancel" "manage sub-menus display unified (<) Back   (Ctrl-C) Cancel footer"
+    assert_eq "$gm_back_rc" "0" "multi-level 0 Back navigation across manage and Manage categories exits 0 cleanly"
+    assert_contains "$gm_back" "(0) Back   (Ctrl-C) Cancel" "manage sub-menus display unified (0) Back   (Ctrl-C) Cancel footer"
     assert_contains "$gm_back" "| Path: pyet manage > Global > Manage categories" "manage displays nested category management breadcrumb"
     assert_contains "$gm_back" "Exited." "backing all the way up to Scope and pressing 0 prints Exited"
 
@@ -682,9 +682,9 @@ EOF
     local gm_back_edit=""
     gm_back_edit="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        printf 'm\n1\n<\n2\n2\nAI Back-Nav Title\n' | pyet --no-color manage --global
+        printf 'm\n1\n0\n2\n2\nAI Back-Nav Title\n' | pyet --no-color manage --global
     " 2>&1)"
-    assert_contains "$gm_back_edit" "Updated title for 'ai-ml'" "backing out of Rename with < allows immediate Edit title"
+    assert_contains "$gm_back_edit" "Updated title for 'ai-ml'" "backing out of Rename with 0 allows immediate Edit title"
     assert_eq "$(cat "$gmods/ai-ml/header.txt")" "AI Back-Nav Title" "backing out of Rename returns to Manage Global Categories for Edit title"
 
     # Read-only global dir hides scope prompt in bare `pyet manage`

@@ -9,9 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Alt-Screen (ATM Mode), Breadcrumbs & Live Draft Summary (`lib/core/ui.sh`, `create.sh`, `manage.sh`, `registry.sh`)**:
   - Interactive `pyet create` and `pyet manage` now run in **Alt-screen** on interactive color TTYs (falling back automatically to Scroll mode on non-TTY, `--no-color`, `NO_COLOR`, or `COPYET_NO_ALTSCREEN=1`), pausing cleanly around `$EDITOR` and exiting before `conda`/`apptainer` builds, final `[OK]` confirmations, or `Ctrl-C`/`TERM` signals.
-  - Added single-line **Breadcrumbs** (`| Path: ...`), unified `(<) Back   (Ctrl-C) Cancel` sub-screen navigation (collision-free with free-text inputs) alongside `(0) Exit` on top-level menus, and a live **Draft summary** of entered values across `pyet create`.
+  - Added single-line **Breadcrumbs** (`| Path: ...`), unified `(0) Back   (Ctrl-C) Cancel` sub-screen navigation (exact bare `0` only; fixed `(c)` key for custom adopt path) alongside `(0) Exit` on top-level menus, Readline arrow-key editing on free-text prompts, and a live **Draft summary** of entered values across `pyet create`.
 - **Full Step State Machine & Review Screen in `pyet create`**:
-  - Rebuilt interactive `pyet create` as a step state machine supporting `(<)` Back and value preservation (`[current: ...]`, Enter to keep) across every section, with Global category + Module naming at the end right before a final **Review & Confirm** step.
+  - Rebuilt interactive `pyet create` as a step state machine supporting `(0)` Back and value preservation (`[current: ...]`, Enter to keep) across every section, with Global category + Module naming at the end right before a final **Review & Confirm** step.
   - Removed the implicit `(default 1)` on provider pickers to prevent accidental wrong-provider selection.
 
 ### Changed

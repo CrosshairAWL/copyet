@@ -773,11 +773,7 @@ __copyet_registry_pick_global_cat_interactive() {
         if [ "$allow_manage" -eq 1 ]; then
             [ -n "$hint" ] && hint="${hint}, m" || hint="m"
         fi
-        if [ "$back_label" = "Exit" ]; then
-            [ -n "$hint" ] && hint="${hint}, 0" || hint="0"
-        else
-            [ -n "$hint" ] && hint="${hint}, <" || hint="<"
-        fi
+        [ -n "$hint" ] && hint="${hint}, 0" || hint="0"
 
         local cat_sel="" redraw=0
         local prompt_suffix=""
@@ -802,7 +798,7 @@ __copyet_registry_pick_global_cat_interactive() {
             fi
 
             case "${cat_sel,,}" in
-                "<"|0|back|cancel|exit|quit)
+                0|back|cancel|exit|quit)
                     return 10
                     ;;
                 n|new)
@@ -812,15 +808,14 @@ __copyet_registry_pick_global_cat_interactive() {
                             printf '\n'
                             __copyet_ui_nav_line "sub" "(Enter to go back)"
                             printf '\n'
-                            __copyet_ui_prompt "New category folder name (one word, e.g., ai-ml): "
-                            if ! IFS= read -r new_cat; then
+                            if ! __copyet_ui_read new_cat "New category folder name (one word, e.g., ai-ml): " 1; then
                                 if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
                                     return 12
                                 fi
                                 return 11
                             fi
                             new_cat="$(__copyet_mod_trim "$new_cat")"
-                            if [ -z "$new_cat" ] || [ "$new_cat" = "<" ]; then
+                            if [ -z "$new_cat" ] || [ "$new_cat" = "0" ]; then
                                 back_to_cats=1
                                 break
                             fi
@@ -842,15 +837,14 @@ __copyet_registry_pick_global_cat_interactive() {
                             fi
                             chmod a+rX "$new_dir" 2>/dev/null || true
                             printf '\n'
-                            __copyet_ui_prompt "Optional section title for 'pyet list' (Enter to skip): "
-                            if ! IFS= read -r new_title; then
+                            if ! __copyet_ui_read new_title "Optional section title for 'pyet list' (Enter to skip): " 1; then
                                 if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
                                     return 12
                                 fi
                                 new_title=""
                             fi
                             new_title="$(__copyet_mod_trim "$new_title")"
-                            if [ -n "$new_title" ] && [ "$new_title" != "<" ]; then
+                            if [ -n "$new_title" ] && [ "$new_title" != "0" ]; then
                                 printf '%s\n' "$new_title" > "${new_dir}/header.txt" 2>/dev/null || true
                                 chmod 644 "${new_dir}/header.txt" 2>/dev/null || true
                             fi

@@ -186,7 +186,7 @@ __copyet_ui_wrap_emit() {
 
 __copyet_ui_info() {
     local msg="$1"
-    if [[ "$msg" =~ ^(\([0-9]+\)|\([a-zA-Z]\)|\([<]\))([[:space:]].*)$ ]]; then
+    if [[ "$msg" =~ ^(\([0-9]+\)|\([a-zA-Z]\))([[:space:]].*)$ ]]; then
         printf '| %s%s%s%s%s\n' \
             "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" \
             "${BASH_REMATCH[1]}" "${__COPYET_C_RESET:-}" \
@@ -532,7 +532,7 @@ __copyet_ui_screen_header() {
 
 # Prints unified navigation line:
 #   mode="top" -> `| (0) Exit`
-#   mode="sub" -> `| (<) Back   (Ctrl-C) Cancel` [+ optional extra hint]
+#   mode="sub" -> `| (0) Back   (Ctrl-C) Cancel` [+ optional extra hint]
 __copyet_ui_nav_line() {
     local mode="${1:-sub}"
     local extra="${2:-}"
@@ -548,9 +548,9 @@ __copyet_ui_nav_line() {
         fi
     else
         if [ -n "$extra" ]; then
-            printf '| %s(<)%s Back   %s(Ctrl-C)%s Cancel   %s%s%s\n' "$cb" "$cr" "$cb" "$cr" "$cd" "$extra" "$cr"
+            printf '| %s(0)%s Back   %s(Ctrl-C)%s Cancel   %s%s%s\n' "$cb" "$cr" "$cb" "$cr" "$cd" "$extra" "$cr"
         else
-            printf '| %s(<)%s Back   %s(Ctrl-C)%s Cancel\n' "$cb" "$cr" "$cb" "$cr"
+            printf '| %s(0)%s Back   %s(Ctrl-C)%s Cancel\n' "$cb" "$cr" "$cb" "$cr"
         fi
     fi
 }
