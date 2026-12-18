@@ -50,9 +50,15 @@ __copyet_create_require_detect() {
     return 0
 }
 
+# Interactive provider picker (no default on fresh entry; supports `<` Back and Ctrl-C).
+# Args: mod_type [cur_prov] [cur_src] [cur_mgr]
+# Returns 0 on selection, 10 on Back, 11 on EOF, 12 on Ctrl-C, 1 on error.
 __copyet_create_pick_provider_interactive() {
     local mod_type="$1"
-    local idx=0 choice=""
+    local cur_prov="${2:-}"
+    local cur_src="${3:-}"
+    local cur_mgr="${4:-}"
+    local idx=0 choice="" cur_idx=-1
 
     case "$mod_type" in
         conda)     __copyet_detect_conda_providers ;;
@@ -64,38 +70,96 @@ __copyet_create_pick_provider_interactive() {
     if [ "${#__COPYET_DET_PROVIDERS[@]}" -eq 0 ]; then
         printf '\n'
         __copyet_ui_warn "No ${mod_type} providers auto-detected. Enter manually:"
+        __copyet_ui_nav_line "sub"
         printf '\n'
         __copyet_ui_prompt "Provider (lmod|system|local|none): "
-        IFS= read -r __COPYET_EC_PROV || return 1
+        if ! IFS= read -r __COPYET_EC_PROV; then
+            __copyet_ui_was_interrupted && return 12
+            return 11
+        fi
+        __COPYET_EC_PROV="$(__copyet_mod_trim "$__COPYET_EC_PROV")"
+        [ "$__COPYET_EC_PROV" = "<" ] && return 10
+
         printf '\n'
         __copyet_ui_prompt "Source (module name / path / none): "
-        IFS= read -r __COPYET_EC_SRC || return 1
+        if ! IFS= read -r __COPYET_EC_SRC; then
+            __copyet_ui_was_interrupted && return 12
+            return 11
+        fi
+        __COPYET_EC_SRC="$(__copyet_mod_trim "$__COPYET_EC_SRC")"
+        [ "$__COPYET_EC_SRC" = "<" ] && return 10
+
         printf '\n'
         __copyet_ui_prompt "Manager: "
-        IFS= read -r __COPYET_EC_MGR || return 1
+        if ! IFS= read -r __COPYET_EC_MGR; then
+            __copyet_ui_was_interrupted && return 12
+            return 11
+        fi
+        __COPYET_EC_MGR="$(__copyet_mod_trim "$__COPYET_EC_MGR")"
+        [ "$__COPYET_EC_MGR" = "<" ] && return 10
         return 0
     fi
 
     printf '\n'
     __copyet_ui_header "Detected ${mod_type} providers:"
     for idx in "${!__COPYET_DET_PROVIDERS[@]}"; do
-        __copyet_ui_info "($((idx + 1))) $(__copyet_ui_style_trailing_badge "${__COPYET_DET_LABELS[$idx]}")"
+        local p_lbl=""
+        p_lbl="$(__copyet_ui_style_trailing_badge "${__COPYET_DET_LABELS[$idx]}")"
+        if [ -n "$cur_prov" ] \
+            && [ "${__COPYET_DET_PROVIDERS[$idx]}" = "$cur_prov" ] \
+            && [ "${__COPYET_DET_SOURCES[$idx]}" = "$cur_src" ] \
+            && [ "${__COPYET_DET_MANAGERS[$idx]}" = "$cur_mgr" ]; then
+            cur_idx="$idx"
+            p_lbl="${p_lbl}  ${__COPYET_C_GREEN:-}(current)${__COPYET_C_RESET:-}"
+        fi
+        __copyet_ui_info "($((idx + 1))) ${p_lbl}"
     done
-    printf '\n'
-    __copyet_ui_prompt "Select provider [1-${#__COPYET_DET_PROVIDERS[@]}] (default 1): "
-    IFS= read -r choice || choice=""
-    [ -n "$choice" ] || choice="1"
-
-    if [[ ! "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#__COPYET_DET_PROVIDERS[@]}" ]; then
-        __copyet_ui_err "Invalid provider selection."
-        return 1
+    if [ "$cur_idx" -ge 0 ]; then
+        __copyet_ui_nav_line "sub" "(Enter to keep current)"
+    else
+        __copyet_ui_nav_line "sub"
     fi
 
-    local sel=$((choice - 1))
-    __COPYET_EC_PROV="${__COPYET_DET_PROVIDERS[$sel]}"
-    __COPYET_EC_SRC="${__COPYET_DET_SOURCES[$sel]}"
-    __COPYET_EC_MGR="${__COPYET_DET_MANAGERS[$sel]}"
-    return 0
+    local p_count="${#__COPYET_DET_PROVIDERS[@]}"
+    local p_prompt="Select provider [1-${p_count}]: "
+    [ "$cur_idx" -ge 0 ] && p_prompt="Select provider [1-${p_count}] (current $((cur_idx + 1))): "
+
+    while true; do
+        printf '\n'
+        __copyet_ui_prompt "$p_prompt"
+        if ! IFS= read -r choice; then
+            __copyet_ui_was_interrupted && return 12
+            return 11
+        fi
+        choice="$(__copyet_mod_trim "$choice")"
+
+        if [ -z "$choice" ]; then
+            if [ "$cur_idx" -ge 0 ]; then
+                __COPYET_EC_PROV="${__COPYET_DET_PROVIDERS[$cur_idx]}"
+                __COPYET_EC_SRC="${__COPYET_DET_SOURCES[$cur_idx]}"
+                __COPYET_EC_MGR="${__COPYET_DET_MANAGERS[$cur_idx]}"
+                return 0
+            fi
+            __copyet_ui_err "Selection required: enter 1-${p_count}, or '<' to go back."
+            continue
+        fi
+
+        case "${choice,,}" in
+            "<"|0|back)
+                return 10
+                ;;
+        esac
+
+        if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "$p_count" ]; then
+            local sel=$((choice - 1))
+            __COPYET_EC_PROV="${__COPYET_DET_PROVIDERS[$sel]}"
+            __COPYET_EC_SRC="${__COPYET_DET_SOURCES[$sel]}"
+            __COPYET_EC_MGR="${__COPYET_DET_MANAGERS[$sel]}"
+            return 0
+        fi
+
+        __copyet_ui_err "Invalid choice '${choice}': enter 1-${p_count}, or '<' to go back."
+    done
 }
 
 __copyet_create_default_provider() {
@@ -182,6 +246,109 @@ __copyet_create_set_default_link() {
         return 1
     }
     return 0
+}
+
+__copyet_create_tilde_path() {
+    local p="$1"
+    if [ -n "${HOME:-}" ] && [[ "$p" == "${HOME}/"* ]]; then
+        local tilde='~'
+        printf '%s/%s' "$tilde" "${p#"${HOME}/"}"
+    else
+        printf '%s' "$p"
+    fi
+}
+
+__copyet_create_render_step() {
+    local step_label="$1"
+    local show_splash="${__COPYET_EC_FIRST_DRAW:-0}"
+    local crumb="pyet create"
+    local summary=()
+
+    if [ "${__COPYET_EC_S_SCOPE_SET:-0}" -eq 1 ]; then
+        if [ "${__COPYET_EC_S_GLOBAL:-0}" -eq 1 ]; then
+            crumb="${crumb} > Global"
+            if [ -n "${__COPYET_EC_S_CAT:-}" ]; then
+                summary+=("Scope    : Global (${__COPYET_EC_S_CAT})")
+            else
+                summary+=("Scope    : Global")
+            fi
+        else
+            crumb="${crumb} > User"
+            summary+=("Scope    : User defined")
+        fi
+    fi
+
+    if [ -n "${__COPYET_EC_S_ACT_LBL:-}" ]; then
+        crumb="${crumb} > ${__COPYET_EC_S_ACT_LBL}"
+        local act_val="${__COPYET_EC_S_ACT_LBL}"
+        if [ -n "${__COPYET_EC_S_TYPE:-}" ]; then
+            act_val="${act_val} $(__copyet_ui_type_badge "${__COPYET_EC_S_TYPE}")"
+        fi
+        summary+=("Action   : ${act_val}")
+    fi
+
+    if [ -n "${__COPYET_EC_S_TARGET:-}" ]; then
+        summary+=("Target   : $(__copyet_create_tilde_path "$__COPYET_EC_S_TARGET")")
+    fi
+
+    if [ -n "${__COPYET_EC_S_PROV:-}" ]; then
+        summary+=("Provider : ${__COPYET_EC_S_PROV} (${__COPYET_EC_S_SRC:-none}) $(__copyet_ui_type_badge "${__COPYET_EC_S_MGR:-unknown}")")
+    fi
+
+    if [ -n "${__COPYET_EC_S_PYVER:-}" ]; then
+        summary+=("Python   : ${__COPYET_EC_S_PYVER}")
+    fi
+
+    if [ -n "${__COPYET_EC_S_CHAN:-}" ]; then
+        summary+=("Channels : ${__COPYET_EC_S_CHAN}")
+    fi
+
+    if [ -n "${__COPYET_EC_S_URI:-}" ]; then
+        summary+=("URI      : ${__COPYET_EC_S_URI}")
+    fi
+
+    if [ -n "${__COPYET_EC_S_NAME:-}" ]; then
+        local name_val="${__COPYET_EC_S_NAME}"
+        [ "${__COPYET_EC_S_DEF:-0}" -eq 1 ] && name_val="${name_val} (default)"
+        summary+=("Module   : ${name_val}")
+    fi
+
+    if [ -n "${__COPYET_EC_S_STORAGE:-}" ]; then
+        summary+=("Storage  : $(__copyet_create_tilde_path "$__COPYET_EC_S_STORAGE")")
+    fi
+
+    if [ -n "${__COPYET_EC_S_TAGS:-}" ]; then
+        summary+=("Tags     : ${__COPYET_EC_S_TAGS}")
+    fi
+
+    if [ -n "${__COPYET_EC_S_INFO:-}" ]; then
+        summary+=("Info     : ${__COPYET_EC_S_INFO}")
+    fi
+
+    if [ -n "$step_label" ]; then
+        crumb="${crumb} > ${step_label}"
+    fi
+
+    __copyet_ui_screen_header "$show_splash" \
+        "pyet create" \
+        "Create a new Python/container env or adopt an" \
+        "existing one into a declarative copyet module." \
+        "$crumb" \
+        ${summary[@]+"${summary[@]}"}
+    __COPYET_EC_FIRST_DRAW=0
+}
+
+__copyet_create_cat_redraw_cb() {
+    __copyet_create_render_step "Category"
+}
+
+__copyet_create_cleanup_wizard_vars() {
+    unset __COPYET_EC_FIRST_DRAW __COPYET_EC_S_SCOPE_SET __COPYET_EC_S_GLOBAL \
+        __COPYET_EC_S_CAT __COPYET_EC_S_ACT_LBL __COPYET_EC_S_TYPE \
+        __COPYET_EC_S_TARGET __COPYET_EC_S_PROV __COPYET_EC_S_SRC __COPYET_EC_S_MGR \
+        __COPYET_EC_S_PYVER __COPYET_EC_S_CHAN __COPYET_EC_S_URI \
+        __COPYET_EC_S_NAME __COPYET_EC_S_DEF __COPYET_EC_S_STORAGE \
+        __COPYET_EC_S_TAGS __COPYET_EC_S_INFO
 }
 
 __copyet_cmd_create() {
@@ -348,531 +515,1207 @@ __copyet_cmd_create() {
         interactive=1
     fi
 
-    # --- Interactive Wizard (Scope <-> Option A 2x2 Menu <-> Python Type -> Target -> Category -> Name) ---
+    # --- Interactive Wizard (Step State Machine with Alt-Screen, Breadcrumbs & Full Back Nav) ---
     if [ "$interactive" -eq 1 ]; then
-        local action_sel="" domain="" py_kind="" scope_rc=0
-        local pre_global="$is_global" pre_cat="$global_cat" scope_prompted=0
-        __copyet_ui_box "pyet create" \
-            "Create a new Python/container env or adopt an" \
-            "existing one into a declarative copyet module."
+        local pre_global="$is_global" pre_cat="$global_cat"
+        local scope_step_enabled=0
+        local domain="" act_label=""
+        local adopt_hint="" adopt_ambiguous=0
+        local conda_chan_label="" storage_mode="" custom_target_path=""
+        local step="" step_hist=()
 
-        while true; do
-            is_global="$pre_global"
-            global_cat="$pre_cat"
-            scope_rc=0
-            __copyet_registry_pick_scope_only 1 "$is_global" "$global_cat" || scope_rc=$?
-            [ "$scope_rc" -eq 10 ] || [ "$scope_rc" -eq 11 ] && return 0
-            [ "$scope_rc" -eq 0 ] || return "$scope_rc"
+        # Validate explicit --global [cat] upfront before entering Alt-screen
+        if [ "$pre_global" -eq 1 ]; then
+            local pre_rc=0
+            __copyet_registry_pick_scope_only 1 "$pre_global" "$pre_cat" || pre_rc=$?
+            [ "$pre_rc" -eq 0 ] || return "$pre_rc"
             is_global="$__COPYET_PICKED_IS_GLOBAL"
             global_cat="$__COPYET_PICKED_GLOBAL_CAT"
-            scope_prompted="${__COPYET_SCOPE_PROMPTED:-0}"
+        else
+            if __copyet_registry_find_writable_global_cats; then
+                scope_step_enabled=1
+            fi
+        fi
 
-            local back_to_scope=0
-            while true; do
-                printf '\n'
-                if [ "$is_global" -eq 1 ]; then
-                    if [ -n "$global_cat" ]; then
-                        __copyet_ui_info "Scope: Global (${global_cat})"
-                    else
-                        __copyet_ui_info "Scope: Global (category chosen after selecting env/image)"
-                    fi
-                    printf '\n'
+        __COPYET_EC_FIRST_DRAW=1
+        __COPYET_EC_S_SCOPE_SET=0
+        __COPYET_EC_S_GLOBAL="$is_global"
+        __COPYET_EC_S_CAT="$global_cat"
+        __COPYET_EC_S_ACT_LBL=""
+        __COPYET_EC_S_TYPE=""
+        __COPYET_EC_S_TARGET=""
+        __COPYET_EC_S_PROV=""
+        __COPYET_EC_S_SRC=""
+        __COPYET_EC_S_MGR=""
+        __COPYET_EC_S_PYVER=""
+        __COPYET_EC_S_CHAN=""
+        __COPYET_EC_S_URI=""
+        __COPYET_EC_S_NAME=""
+        __COPYET_EC_S_DEF=0
+        __COPYET_EC_S_STORAGE=""
+        __COPYET_EC_S_TAGS=""
+        __COPYET_EC_S_INFO=""
+
+        if [ "$scope_step_enabled" -eq 1 ]; then
+            step="scope"
+        else
+            __COPYET_EC_S_SCOPE_SET=1
+            step="action"
+        fi
+
+        __copyet_ui_alt_enter
+
+        local wiz_done=0 wiz_abort_msg="" wiz_abort_rc=0
+        while [ "$wiz_done" -eq 0 ]; do
+            if __copyet_ui_was_interrupted; then
+                wiz_abort_msg="Cancelled."
+                wiz_abort_rc=0
+                break
+            fi
+
+            # Refresh live draft snapshot for current screen header
+            __COPYET_EC_S_GLOBAL="$is_global"
+            __COPYET_EC_S_CAT="$global_cat"
+            __COPYET_EC_S_ACT_LBL="$act_label"
+            __COPYET_EC_S_TYPE="$mod_type"
+            if [ "$mode" = "adopt" ]; then
+                __COPYET_EC_S_TARGET="$target_path"
+            else
+                __COPYET_EC_S_TARGET=""
+            fi
+            __COPYET_EC_S_PROV="$provider"
+            __COPYET_EC_S_SRC="$source_ref"
+            __COPYET_EC_S_MGR="$manager"
+            __COPYET_EC_S_PYVER="$py_ver"
+            __COPYET_EC_S_CHAN="$conda_chan_label"
+            __COPYET_EC_S_URI="$uri"
+            __COPYET_EC_S_NAME="$mod_name"
+            __COPYET_EC_S_DEF="$set_default"
+            if [ "$mode" = "create" ] && [ -n "$storage_mode" ] && [ -n "$mod_name" ]; then
+                if [ "$storage_mode" = "custom" ]; then
+                    __COPYET_EC_S_STORAGE="$custom_target_path"
+                else
+                    local s_gbase=""
+                    [ "$is_global" -eq 1 ] && s_gbase="$(__copyet_create_global_storage_base)"
+                    __COPYET_EC_S_STORAGE="$(__copyet_create_default_target_path "$mod_type" "$mod_name" "$is_global" "$s_gbase")"
                 fi
+            else
+                __COPYET_EC_S_STORAGE=""
+            fi
+            __COPYET_EC_S_TAGS="$tags"
+            __COPYET_EC_S_INFO="$info_text"
 
-                local act_zero_lbl="Exit"
-                [ "$scope_prompted" -eq 1 ] && act_zero_lbl="Back"
+            case "$step" in
+                scope)
+                    __COPYET_EC_S_SCOPE_SET=0
+                    __copyet_create_render_step ""
+                    local prev_global="$is_global"
+                    local scope_rc=0
+                    __copyet_registry_pick_scope_only 1 0 "" || scope_rc=$?
+                    if [ "$scope_rc" -eq 10 ] || [ "$scope_rc" -eq 11 ]; then
+                        wiz_abort_msg="Exited."
+                        wiz_abort_rc=0
+                        break
+                    elif [ "$scope_rc" -eq 12 ]; then
+                        wiz_abort_msg="Cancelled."
+                        wiz_abort_rc=0
+                        break
+                    elif [ "$scope_rc" -ne 0 ]; then
+                        wiz_abort_rc="$scope_rc"
+                        break
+                    fi
+                    is_global="$__COPYET_PICKED_IS_GLOBAL"
+                    __COPYET_EC_S_SCOPE_SET=1
+                    if [ "$is_global" -ne "$prev_global" ]; then
+                        global_cat=""
+                        if [ "$mode" = "adopt" ]; then
+                            target_path=""
+                            provider=""
+                            source_ref=""
+                            manager=""
+                        fi
+                    fi
+                    step_hist+=("scope")
+                    step="action"
+                    ;;
 
-                __copyet_ui_info "What would you like to do?"
-                __copyet_ui_info "(1) Create new Python environment (Conda / Mamba / Venv)"
-                __copyet_ui_info "(2) Pull new container image (Apptainer / Singularity)"
-                __copyet_ui_info "(3) Adopt existing Python environment into a module"
-                __copyet_ui_info "(4) Adopt existing container image into a module"
-                __copyet_ui_info "(0) ${act_zero_lbl}"
-
-                local back_to_action=0
-                while true; do
+                action)
+                    __copyet_create_render_step ""
                     printf '\n'
-                    __copyet_ui_prompt "Select [0-4]: "
-                    IFS= read -r action_sel || { __copyet_ui_info "Exited."; return 0; }
-                    action_sel="$(__copyet_mod_trim "$action_sel")"
-                    case "${action_sel,,}" in
-                        0|back|exit|quit|"")
-                            if [ "$scope_prompted" -eq 1 ]; then
-                                back_to_scope=1
+                    __copyet_ui_info "What would you like to do?"
+                    __copyet_ui_info "(1) Create new Python environment (Conda / Mamba / Venv)"
+                    __copyet_ui_info "(2) Pull new container image (Apptainer / Singularity)"
+                    __copyet_ui_info "(3) Adopt existing Python environment into a module"
+                    __copyet_ui_info "(4) Adopt existing container image into a module"
+                    if [ "${#step_hist[@]}" -gt 0 ]; then
+                        __copyet_ui_nav_line "sub"
+                    else
+                        __copyet_ui_nav_line "top"
+                    fi
+
+                    local action_sel="" new_domain="" new_mode="" new_act_lbl="" new_type=""
+                    local act_prompt="Select [1-4]: "
+                    [ "${#step_hist[@]}" -eq 0 ] && act_prompt="Select [0-4]: "
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "$act_prompt"
+                        if ! IFS= read -r action_sel; then
+                            if __copyet_ui_was_interrupted; then
+                                wiz_abort_msg="Cancelled."
+                            else
+                                wiz_abort_msg="Exited."
+                            fi
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        action_sel="$(__copyet_mod_trim "$action_sel")"
+                        case "${action_sel,,}" in
+                            "<"|back)
+                                if [ "${#step_hist[@]}" -gt 0 ]; then
+                                    step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                                    unset "step_hist[$((${#step_hist[@]} - 1))]"
+                                    break
+                                fi
+                                __copyet_ui_err "Already at top level: enter 1-4, or 0 to exit."
+                                ;;
+                            0|exit|quit|q|"")
+                                if [ "${#step_hist[@]}" -gt 0 ] && [ "$action_sel" != "q" ]; then
+                                    step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                                    unset "step_hist[$((${#step_hist[@]} - 1))]"
+                                    break
+                                fi
+                                wiz_abort_msg="Exited."
+                                wiz_abort_rc=0
+                                step="ABORT"
+                                break
+                                ;;
+                            1)
+                                new_domain="python"; new_mode="create"; new_act_lbl="Create Python"; new_type=""
+                                break
+                                ;;
+                            2)
+                                new_domain="container"; new_mode="create"; new_act_lbl="Pull container"; new_type="apptainer"
+                                break
+                                ;;
+                            3)
+                                new_domain="python"; new_mode="adopt"; new_act_lbl="Adopt Python"; new_type=""
+                                break
+                                ;;
+                            4)
+                                new_domain="container"; new_mode="adopt"; new_act_lbl="Adopt container"; new_type=""
+                                break
+                                ;;
+                            *)
+                                __copyet_ui_err "Invalid choice '${action_sel}': enter 1-4."
+                                ;;
+                        esac
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    if [ -z "$new_mode" ]; then
+                        continue
+                    fi
+
+                    if [ "$new_domain" != "$domain" ] || [ "$new_mode" != "$mode" ]; then
+                        mod_type="$new_type"
+                        provider=""; source_ref=""; manager=""
+                        target_path=""; adopt_hint=""; adopt_ambiguous=0
+                        py_ver=""; conda_chan_label=""; override_channels=0; conda_channels=()
+                        uri=""; storage_mode=""; custom_target_path=""
+                    fi
+                    domain="$new_domain"
+                    mode="$new_mode"
+                    act_label="$new_act_lbl"
+                    step_hist+=("action")
+                    if [ "$mode" = "create" ] && [ "$domain" = "python" ]; then
+                        step="py_kind"
+                    elif [ "$mode" = "create" ]; then
+                        step="provider"
+                    else
+                        step="adopt_target"
+                    fi
+                    ;;
+
+                py_kind)
+                    __copyet_create_render_step "Python type"
+                    printf '\n'
+                    __copyet_ui_info "Select Python environment type:"
+                    __copyet_ui_info "(1) Conda / Mamba / Micromamba"
+                    __copyet_ui_info "(2) Python venv"
+                    __copyet_ui_nav_line "sub"
+
+                    local py_kind="" picked_type=""
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "Select [1-2]: "
+                        if ! IFS= read -r py_kind; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        py_kind="$(__copyet_mod_trim "$py_kind")"
+                        case "${py_kind,,}" in
+                            "<"|0|back)
+                                step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                                unset "step_hist[$((${#step_hist[@]} - 1))]"
+                                break
+                                ;;
+                            1|conda|mamba) picked_type="conda"; break ;;
+                            2|venv)        picked_type="venv"; break ;;
+                            *)
+                                __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or '<' to go back."
+                                ;;
+                        esac
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    [ -z "$picked_type" ] && continue
+                    if [ "$picked_type" != "$mod_type" ]; then
+                        mod_type="$picked_type"
+                        provider=""; source_ref=""; manager=""
+                        py_ver=""; conda_chan_label=""; override_channels=0; conda_channels=()
+                        storage_mode=""; custom_target_path=""
+                    fi
+                    step_hist+=("py_kind")
+                    step="provider"
+                    ;;
+
+                provider)
+                    __copyet_create_render_step "Provider"
+                    local prov_rc=0
+                    __copyet_create_pick_provider_interactive "$mod_type" "$provider" "$source_ref" "$manager" || prov_rc=$?
+                    if [ "$prov_rc" -eq 10 ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    elif [ "$prov_rc" -eq 11 ] || [ "$prov_rc" -eq 12 ]; then
+                        wiz_abort_msg="Cancelled."
+                        wiz_abort_rc=0
+                        break
+                    elif [ "$prov_rc" -ne 0 ]; then
+                        wiz_abort_rc="$prov_rc"
+                        break
+                    fi
+                    provider="$__COPYET_EC_PROV"
+                    source_ref="$__COPYET_EC_SRC"
+                    manager="$__COPYET_EC_MGR"
+                    step_hist+=("provider")
+                    if [ "$mod_type" = "conda" ]; then
+                        step="conda_py"
+                    elif [ "$mod_type" = "apptainer" ]; then
+                        step="uri"
+                    elif [ "$is_global" -eq 1 ] && [ -z "$pre_cat" ]; then
+                        step="category"
+                    else
+                        step="mod_name"
+                    fi
+                    ;;
+
+                conda_py)
+                    __copyet_create_render_step "Python version"
+                    local def_py="${py_ver:-${__COPYET_CFG_DEFAULT_PYTHON:-latest}}"
+                    printf '\n'
+                    __copyet_ui_info "Python version for this Conda environment:"
+                    __copyet_ui_info "  - Specific version (e.g., 3.11, 3.12)"
+                    __copyet_ui_info "  - Press Enter or 'latest' for the newest compatible Python"
+                    __copyet_ui_info "  - 'none' for a non-Python environment"
+                    __copyet_ui_info "Tip: Match Python to the packages you plan to install (ML/GPU stacks often lag newest Python)."
+                    __copyet_ui_nav_line "sub" "(Enter for ${def_py})"
+
+                    local py_in=""
+                    printf '\n'
+                    __copyet_ui_prompt "Python version [${def_py}]: "
+                    if ! IFS= read -r py_in; then
+                        wiz_abort_msg="Cancelled."
+                        wiz_abort_rc=0
+                        break
+                    fi
+                    py_in="$(__copyet_mod_trim "$py_in")"
+                    if [ "$py_in" = "<" ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    fi
+                    py_ver="${py_in:-$def_py}"
+                    step_hist+=("conda_py")
+                    step="conda_chan"
+                    ;;
+
+                conda_chan)
+                    __copyet_create_render_step "Channels"
+                    printf '\n'
+                    __copyet_ui_info "Conda channel source:"
+                    __copyet_ui_info "(1) conda-forge (recommended — open-source, avoids Anaconda ToS)"
+                    __copyet_ui_info "(2) Provider default channels (uses ~/.condarc or site .condarc)"
+                    __copyet_ui_info "(3) Custom channel(s)"
+                    __copyet_ui_nav_line "sub"
+
+                    local ch_sel="" custom_ch="" ch_item="" ch_done=0
+                    while [ "$ch_done" -eq 0 ]; do
+                        printf '\n'
+                        __copyet_ui_prompt "Select [1-3] (default 1): "
+                        if ! IFS= read -r ch_sel; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        ch_sel="$(__copyet_mod_trim "$ch_sel")"
+                        [ -n "$ch_sel" ] || ch_sel="1"
+                        case "${ch_sel,,}" in
+                            "<"|0|back)
+                                step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                                unset "step_hist[$((${#step_hist[@]} - 1))]"
+                                ch_done=2
+                                ;;
+                            1)
+                                override_channels=1
+                                conda_channels=("conda-forge")
+                                conda_chan_label="conda-forge (--override-channels)"
+                                ch_done=1
+                                ;;
+                            2)
+                                override_channels=0
+                                conda_channels=()
+                                conda_chan_label="provider defaults"
+                                ch_done=1
+                                ;;
+                            3)
+                                printf '\n'
+                                __copyet_ui_prompt "Channel name(s) or URL(s) (space-separated, '<' to go back): "
+                                if ! IFS= read -r custom_ch; then
+                                    wiz_abort_msg="Cancelled."
+                                    wiz_abort_rc=0
+                                    step="ABORT"
+                                    break
+                                fi
+                                custom_ch="$(__copyet_mod_trim "$custom_ch")"
+                                [ "$custom_ch" = "<" ] && continue
+                                if [ -z "$custom_ch" ]; then
+                                    __copyet_ui_err "Enter at least one channel, or '<' to go back."
+                                    continue
+                                fi
+                                conda_channels=()
+                                local ch_parts=()
+                                read -r -a ch_parts <<< "$custom_ch"
+                                if [ "${#ch_parts[@]}" -gt 0 ]; then
+                                    for ch_item in "${ch_parts[@]}"; do
+                                        [ -n "$ch_item" ] && conda_channels+=("$ch_item")
+                                    done
+                                fi
+                                override_channels=0
+                                printf '\n'
+                                if __copyet_ui_confirm "Override default channels?" "y"; then
+                                    override_channels=1
+                                fi
+                                if __copyet_ui_was_interrupted; then
+                                    wiz_abort_msg="Cancelled."
+                                    wiz_abort_rc=0
+                                    step="ABORT"
+                                    break
+                                fi
+                                conda_chan_label="${conda_channels[*]}"
+                                [ "$override_channels" -eq 1 ] && conda_chan_label="${conda_chan_label} (--override-channels)"
+                                ch_done=1
+                                ;;
+                            *)
+                                __copyet_ui_err "Invalid choice '${ch_sel}': enter 1-3, or '<' to go back."
+                                ;;
+                        esac
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    [ "$ch_done" -eq 2 ] && continue
+                    step_hist+=("conda_chan")
+                    if [ "$is_global" -eq 1 ] && [ -z "$pre_cat" ]; then
+                        step="category"
+                    else
+                        step="mod_name"
+                    fi
+                    ;;
+
+                uri)
+                    __copyet_create_render_step "Container URI"
+                    printf '\n'
+                    if [ -n "$uri" ]; then
+                        __copyet_ui_nav_line "sub" "(Enter to keep current)"
+                    else
+                        __copyet_ui_nav_line "sub"
+                    fi
+
+                    local uri_in="" uri_prompt="Container URI (e.g. docker://repo/image:tag): "
+                    [ -n "$uri" ] && uri_prompt="Container URI [${uri}]: "
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "$uri_prompt"
+                        if ! IFS= read -r uri_in; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        uri_in="$(__copyet_mod_trim "$uri_in")"
+                        if [ "$uri_in" = "<" ]; then
+                            step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                            unset "step_hist[$((${#step_hist[@]} - 1))]"
+                            uri_in="__BACK__"
+                            break
+                        fi
+                        if [ -z "$uri_in" ]; then
+                            if [ -n "$uri" ]; then
                                 break
                             fi
-                            __copyet_ui_info "Exited."
-                            return 0
-                            ;;
-                        1)
-                            domain="python"
-                            mode="create"
+                            __copyet_ui_err "Container URI is required (e.g., docker://repo/image:tag), or '<' to go back."
+                            continue
+                        fi
+                        uri="$uri_in"
+                        break
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    [ "$uri_in" = "__BACK__" ] && continue
+                    step_hist+=("uri")
+                    if [ "$is_global" -eq 1 ] && [ -z "$pre_cat" ]; then
+                        step="category"
+                    else
+                        step="mod_name"
+                    fi
+                    ;;
+
+                adopt_target)
+                    __copyet_create_render_step "Select target"
+                    local adopt_mod_root="" adopt_global_base=""
+                    if [ "$is_global" -eq 1 ]; then
+                        if [ -n "$global_cat" ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+                            adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${global_cat}"
+                        fi
+                        adopt_global_base="$(__copyet_create_global_storage_base)"
+                    else
+                        adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+                    fi
+
+                    if [ "$domain" = "python" ]; then
+                        __copyet_detect_unmanaged_python "$adopt_mod_root" "$adopt_global_base" "$is_global"
+                    else
+                        __copyet_detect_unmanaged_containers "$adopt_mod_root" "$adopt_global_base" "$is_global"
+                    fi
+
+                    local raw_target="" at_had_err=0 at_reloop=0
+                    printf '\n'
+                    if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
+                        if [ "$domain" = "python" ]; then
+                            __copyet_ui_header "Unmanaged Python environments found:"
+                        else
+                            __copyet_ui_header "Unmanaged container images found:"
+                        fi
+
+                        local u_idx=0 u_limit="${#__COPYET_UNMANAGED_PATHS[@]}"
+                        [ "$u_limit" -gt 30 ] && u_limit=30
+                        for ((u_idx = 0; u_idx < u_limit; u_idx++)); do
+                            local u_disp=""
+                            u_disp="$(__copyet_create_tilde_path "${__COPYET_UNMANAGED_PATHS[$u_idx]}")"
+                            __copyet_ui_info "($((u_idx + 1))) ${u_disp}  $(__copyet_ui_type_badge "${__COPYET_UNMANAGED_TYPES[$u_idx]}")"
+                        done
+                        if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$u_limit" ]; then
+                            __copyet_ui_info "... showing ${u_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter path manually for others)"
+                        fi
+                        __copyet_ui_info "(0) Enter custom path manually"
+                        __copyet_ui_nav_line "sub"
+
+                        local adopt_sel=""
+                        printf '\n'
+                        if ! __copyet_ui_read adopt_sel "Select target [0-${u_limit}] (or type path): " 1; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            break
+                        fi
+                        adopt_sel="$(__copyet_mod_trim "$adopt_sel")"
+                        if [ "$adopt_sel" = "<" ]; then
+                            step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                            unset "step_hist[$((${#step_hist[@]} - 1))]"
+                            continue
+                        elif [ "$adopt_sel" = "0" ] || [ -z "$adopt_sel" ]; then
                             printf '\n'
-                            __copyet_ui_info "Select Python environment type:"
-                            __copyet_ui_info "(1) Conda / Mamba / Micromamba"
-                            __copyet_ui_info "(2) Python venv"
-                            __copyet_ui_info "(0) Back"
-                            while true; do
+                            local manual_prompt="Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): "
+                            [ "$domain" = "python" ] && manual_prompt="Path to Python env or folder to scan (Enter to cancel): "
+                            if ! __copyet_ui_read raw_target "$manual_prompt" 1; then
+                                wiz_abort_msg="Cancelled."
+                                wiz_abort_rc=0
+                                break
+                            fi
+                            raw_target="$(__copyet_mod_trim "$raw_target")"
+                            if [ "$raw_target" = "<" ]; then
+                                continue
+                            elif [ -z "$raw_target" ]; then
+                                wiz_abort_msg="Cancelled."
+                                wiz_abort_rc=0
+                                break
+                            fi
+                        elif [[ "$adopt_sel" =~ ^[0-9]+$ ]] && [ "$adopt_sel" -ge 1 ] && [ "$adopt_sel" -le "$u_limit" ]; then
+                            raw_target="${__COPYET_UNMANAGED_PATHS[$((adopt_sel - 1))]}"
+                        else
+                            raw_target="$adopt_sel"
+                        fi
+                    else
+                        if [ "$domain" = "python" ]; then
+                            __copyet_ui_info "No unmanaged Python environments detected in standard folders."
+                        else
+                            __copyet_ui_info "No unmanaged container images detected in standard folders."
+                        fi
+                        __copyet_ui_nav_line "sub"
+                        printf '\n'
+                        local direct_prompt="Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): "
+                        [ "$domain" = "python" ] && direct_prompt="Path to Python env or folder to scan (Enter to cancel): "
+                        if ! __copyet_ui_read raw_target "$direct_prompt" 1; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            break
+                        fi
+                        raw_target="$(__copyet_mod_trim "$raw_target")"
+                        if [ "$raw_target" = "<" ]; then
+                            step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                            unset "step_hist[$((${#step_hist[@]} - 1))]"
+                            continue
+                        elif [ -z "$raw_target" ]; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            break
+                        fi
+                    fi
+
+                    if ! __copyet_detect_adopt_target "$raw_target"; then
+                        local scan_dir="$raw_target"
+                        if [ "$scan_dir" = "~" ]; then
+                            scan_dir="${HOME:-}"
+                        elif [[ "$scan_dir" == \~/* ]]; then
+                            scan_dir="${HOME:-}/${scan_dir#\~/}"
+                        fi
+
+                        if [ -d "$scan_dir" ]; then
+                            local resolved_scan=""
+                            if resolved_scan="$(cd -L -- "$scan_dir" 2>/dev/null && pwd -L)"; then
+                                scan_dir="$resolved_scan"
+                            fi
+                            __copyet_detect_scan_dir_targets "$scan_dir" "$domain" "$adopt_mod_root" "$is_global"
+
+                            if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
+                                local d_disp=""
+                                d_disp="$(__copyet_create_tilde_path "$scan_dir")"
                                 printf '\n'
-                                __copyet_ui_prompt "Select [0-2]: "
-                                IFS= read -r py_kind || return 0
-                                py_kind="$(__copyet_mod_trim "$py_kind")"
-                                case "${py_kind,,}" in
-                                    0|back|cancel|exit|quit|"")
-                                        back_to_action=1
+                                if [ "$domain" = "python" ]; then
+                                    __copyet_ui_header "Unmanaged Python environments in ${d_disp}:"
+                                else
+                                    __copyet_ui_header "Unmanaged container images in ${d_disp}:"
+                                fi
+
+                                local d_idx=0 d_limit="${#__COPYET_UNMANAGED_PATHS[@]}" d_base=""
+                                [ "$d_limit" -gt 30 ] && d_limit=30
+                                for ((d_idx = 0; d_idx < d_limit; d_idx++)); do
+                                    d_base="$(basename -- "${__COPYET_UNMANAGED_PATHS[$d_idx]}")"
+                                    __copyet_ui_info "($((d_idx + 1))) ${d_base}  $(__copyet_ui_type_badge "${__COPYET_UNMANAGED_TYPES[$d_idx]}")"
+                                done
+                                if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$d_limit" ]; then
+                                    __copyet_ui_info "... showing ${d_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter direct path for others)"
+                                fi
+                                if [ "${__COPYET_UNMANAGED_MANAGED_COUNT:-0}" -gt 0 ]; then
+                                    __copyet_ui_info "(${__COPYET_UNMANAGED_MANAGED_COUNT} already registered in copyet — hidden; pass a direct path to add another module)"
+                                fi
+                                __copyet_ui_nav_line "sub"
+
+                                local dir_sel=""
+                                while true; do
+                                    printf '\n'
+                                    __copyet_ui_prompt "Select target [1-${d_limit}]: "
+                                    if ! IFS= read -r dir_sel; then
+                                        wiz_abort_msg="Cancelled."
+                                        wiz_abort_rc=0
+                                        step="ABORT"
                                         break
-                                        ;;
-                                    1|conda|mamba) mod_type="conda"; break ;;
-                                    2|venv)        mod_type="venv"; break ;;
-                                    *)
-                                        __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or 0 to go back."
-                                        ;;
-                                esac
+                                    fi
+                                    dir_sel="$(__copyet_mod_trim "$dir_sel")"
+                                    case "${dir_sel,,}" in
+                                        "<"|0|back)
+                                            at_reloop=1
+                                            break
+                                            ;;
+                                        "")
+                                            wiz_abort_msg="Cancelled."
+                                            wiz_abort_rc=0
+                                            step="ABORT"
+                                            break
+                                            ;;
+                                    esac
+                                    if [[ "$dir_sel" =~ ^[0-9]+$ ]] && [ "$dir_sel" -ge 1 ] && [ "$dir_sel" -le "$d_limit" ]; then
+                                        break
+                                    fi
+                                    __copyet_ui_err "Invalid choice '${dir_sel}': enter 1-${d_limit}, or '<' to go back."
+                                done
+                                [ "$step" = "ABORT" ] && break
+                                [ "$at_reloop" -eq 1 ] && continue
+
+                                raw_target="${__COPYET_UNMANAGED_PATHS[$((dir_sel - 1))]}"
+                                if ! __copyet_detect_adopt_target "$raw_target"; then
+                                    __copyet_ui_err "$__COPYET_ADOPT_HINT"
+                                    at_had_err=1
+                                fi
+                            elif [ "${__COPYET_UNMANAGED_MANAGED_COUNT:-0}" -gt 0 ]; then
+                                __copyet_ui_err "All ${__COPYET_UNMANAGED_MANAGED_COUNT} target(s) in '${scan_dir}' are already registered in copyet. Enter a direct file/env path to create another module."
+                                at_had_err=1
+                            else
+                                if [ "$domain" = "python" ]; then
+                                    __copyet_ui_err "No Conda or Python venv environments found in '${scan_dir}'."
+                                else
+                                    __copyet_ui_err "No Apptainer/Singularity images (.sif/.simg or sandbox) found in '${scan_dir}'."
+                                fi
+                                at_had_err=1
+                            fi
+                        else
+                            __copyet_ui_err "$__COPYET_ADOPT_HINT"
+                            at_had_err=1
+                        fi
+                    fi
+
+                    if [ "$at_had_err" -eq 1 ]; then
+                        if [ -t 0 ]; then
+                            local err_pause=""
+                            printf '\n'
+                            __copyet_ui_prompt "Press Enter to try another path (or '<' to go back): "
+                            if ! IFS= read -r err_pause; then
+                                wiz_abort_msg="Cancelled."
+                                wiz_abort_rc=0
+                                break
+                            fi
+                            if [ "$(__copyet_mod_trim "$err_pause")" = "<" ]; then
+                                step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                                unset "step_hist[$((${#step_hist[@]} - 1))]"
+                            fi
+                            continue
+                        fi
+                        wiz_abort_rc=1
+                        break
+                    fi
+
+                    target_path="$__COPYET_ADOPT_RESOLVED_PATH"
+                    mod_type="$__COPYET_ADOPT_TYPE"
+                    provider="$__COPYET_ADOPT_PROVIDER"
+                    source_ref="$__COPYET_ADOPT_SOURCE"
+                    manager="$__COPYET_ADOPT_MANAGER"
+                    adopt_hint="$__COPYET_ADOPT_HINT"
+                    adopt_ambiguous="$__COPYET_ADOPT_AMBIGUOUS"
+                    step_hist+=("adopt_target")
+                    step="adopt_provider"
+                    ;;
+
+                adopt_provider)
+                    __copyet_create_render_step "Confirm provider"
+                    printf '\n'
+                    if [ "$domain" = "python" ] && [ "$mod_type" = "apptainer" ]; then
+                        __copyet_ui_warn "Path looks like a container image; continuing adoption as 'apptainer'."
+                    elif [ "$domain" = "container" ] && [ "$mod_type" != "apptainer" ]; then
+                        __copyet_ui_warn "Path looks like a '${mod_type}' environment; continuing adoption as '${mod_type}'."
+                    fi
+
+                    __copyet_ui_kv "Detected target" "$(__copyet_ui_type_text "$mod_type")" 16
+                    __copyet_ui_kv "Inferred history" "$adopt_hint" 16
+                    __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) $(__copyet_ui_type_badge "$manager")" 16
+
+                    # Warn if adopting a private or non-world-readable target into a global module
+                    if [ "$is_global" -eq 1 ]; then
+                        if [ -n "${HOME:-}" ] && [[ "$target_path" == "${HOME}/"* ]]; then
+                            __copyet_ui_warn "Target is inside your personal \$HOME directory; other users may not be able to read this global module."
+                        elif command -v stat >/dev/null 2>&1; then
+                            local tmode=""
+                            tmode="$(stat -L -c '%a' "$target_path" 2>/dev/null || true)"
+                            if [[ "$tmode" =~ ^[0-7]+$ ]] && [ $(( 8#${tmode} & 8#004 )) -eq 0 ]; then
+                                __copyet_ui_warn "Target lacks world-read permission (mode ${tmode}); other users may be unable to load this global module."
+                            fi
+                        fi
+                    fi
+
+                    if [ "$adopt_ambiguous" -eq 1 ]; then
+                        printf '\n'
+                        __copyet_ui_warn "Original provider missing or ambiguous; choose a working provider below."
+                        local ap_rc=0
+                        __copyet_create_pick_provider_interactive "$mod_type" "" "" "" || ap_rc=$?
+                        if [ "$ap_rc" -eq 10 ]; then
+                            step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                            unset "step_hist[$((${#step_hist[@]} - 1))]"
+                            continue
+                        elif [ "$ap_rc" -eq 11 ] || [ "$ap_rc" -eq 12 ]; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            break
+                        elif [ "$ap_rc" -ne 0 ]; then
+                            wiz_abort_rc="$ap_rc"
+                            break
+                        fi
+                        provider="$__COPYET_EC_PROV"
+                        source_ref="$__COPYET_EC_SRC"
+                        manager="$__COPYET_EC_MGR"
+                    else
+                        printf '\n'
+                        __copyet_ui_nav_line "sub"
+                        local conf_ans="" ap_back=0 ap_reask=0
+                        while true; do
+                            printf '\n'
+                            __copyet_ui_prompt "Confirm provider? [Y/n]: "
+                            if ! IFS= read -r conf_ans; then
+                                wiz_abort_msg="Cancelled."
+                                wiz_abort_rc=0
+                                step="ABORT"
+                                break
+                            fi
+                            conf_ans="$(__copyet_mod_trim "$conf_ans")"
+                            case "${conf_ans,,}" in
+                                "<"|back)
+                                    ap_back=1
+                                    break
+                                    ;;
+                                ""|y|yes)
+                                    break
+                                    ;;
+                                n|no)
+                                    local ap_rc=0
+                                    __copyet_create_pick_provider_interactive "$mod_type" "$provider" "$source_ref" "$manager" || ap_rc=$?
+                                    if [ "$ap_rc" -eq 10 ]; then
+                                        ap_reask=1
+                                        break
+                                    elif [ "$ap_rc" -eq 11 ] || [ "$ap_rc" -eq 12 ]; then
+                                        wiz_abort_msg="Cancelled."
+                                        wiz_abort_rc=0
+                                        step="ABORT"
+                                        break
+                                    elif [ "$ap_rc" -ne 0 ]; then
+                                        wiz_abort_rc="$ap_rc"
+                                        step="ABORT"
+                                        break
+                                    fi
+                                    provider="$__COPYET_EC_PROV"
+                                    source_ref="$__COPYET_EC_SRC"
+                                    manager="$__COPYET_EC_MGR"
+                                    break
+                                    ;;
+                                *)
+                                    __copyet_ui_err "Enter 'y', 'n', or '<' to go back."
+                                    ;;
+                            esac
+                        done
+                        [ "$step" = "ABORT" ] && break
+                        [ "$ap_reask" -eq 1 ] && continue
+                        if [ "$ap_back" -eq 1 ]; then
+                            step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                            unset "step_hist[$((${#step_hist[@]} - 1))]"
+                            continue
+                        fi
+                    fi
+
+                    step_hist+=("adopt_provider")
+                    if [ "$is_global" -eq 1 ] && [ -z "$pre_cat" ]; then
+                        step="category"
+                    else
+                        step="mod_name"
+                    fi
+                    ;;
+
+                category)
+                    local cat_rc=0
+                    __copyet_registry_pick_global_cat_interactive "create" "Back" "__copyet_create_cat_redraw_cb" "$global_cat" || cat_rc=$?
+                    if [ "$cat_rc" -eq 10 ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    elif [ "$cat_rc" -eq 11 ] || [ "$cat_rc" -eq 12 ]; then
+                        wiz_abort_msg="Cancelled."
+                        wiz_abort_rc=0
+                        break
+                    elif [ "$cat_rc" -ne 0 ]; then
+                        wiz_abort_rc="$cat_rc"
+                        break
+                    fi
+                    global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+                    step_hist+=("category")
+                    step="mod_name"
+                    ;;
+
+                mod_name)
+                    __copyet_create_render_step "Module name"
+                    local check_root=""
+                    if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+                        local check_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
+                        check_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${check_cat}"
+                    else
+                        check_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
+                    fi
+
+                    if [ "$is_global" -eq 1 ]; then
+                        printf '\n'
+                        __copyet_ui_info "Category: ${global_cat} (section only — include software name below)"
+                    fi
+
+                    if [ -d "$check_root" ]; then
+                        __copyet_registry_scan_root "$check_root" >/dev/null 2>&1 || true
+                        if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
+                            local existing_summary="" ex_id="" ex_cnt=0
+                            for ex_id in "${__COPYET_SCAN_IDS[@]}"; do
+                                if [ "$ex_cnt" -ge 12 ]; then
+                                    existing_summary="${existing_summary}, ... (+$(( ${#__COPYET_SCAN_IDS[@]} - ex_cnt )) more)"
+                                    break
+                                fi
+                                if [ -z "$existing_summary" ]; then
+                                    existing_summary="$ex_id"
+                                else
+                                    existing_summary="${existing_summary}, ${ex_id}"
+                                fi
+                                ex_cnt=$((ex_cnt + 1))
                             done
-                            break
-                            ;;
-                        2)
-                            domain="container"
-                            mode="create"
-                            mod_type="apptainer"
-                            break
-                            ;;
-                        3)
-                            domain="python"
-                            mode="adopt"
-                            break
-                            ;;
-                        4)
-                            domain="container"
-                            mode="adopt"
-                            break
-                            ;;
-                        *)
-                            __copyet_ui_err "Invalid choice '${action_sel}': enter 1-4, or 0."
-                            ;;
-                    esac
-                done
+                            [ "$is_global" -eq 0 ] && printf '\n'
+                            __copyet_ui_info "Existing modules: ${existing_summary}"
+                        fi
+                    fi
 
-                [ "$back_to_action" -eq 1 ] && continue
-                break
-            done
+                    if [ -n "$mod_name" ]; then
+                        __copyet_ui_nav_line "sub" "(Enter to keep '${mod_name}')"
+                    else
+                        __copyet_ui_nav_line "sub"
+                    fi
 
-            [ "$back_to_scope" -eq 1 ] && continue
-            break
+                    local mn_in="" mn_back=0
+                    local mn_prompt="Module name (e.g., myenv or app/1.0): "
+                    [ -n "$mod_name" ] && mn_prompt="Module name [${mod_name}]: "
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "$mn_prompt"
+                        if ! IFS= read -r mn_in; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        mn_in="$(__copyet_mod_trim "$mn_in")"
+                        if [ "$mn_in" = "<" ]; then
+                            mn_back=1
+                            break
+                        fi
+                        if [ -z "$mn_in" ]; then
+                            if [ -n "$mod_name" ]; then
+                                mn_in="$mod_name"
+                            else
+                                __copyet_ui_err "Module name is required. Please enter a name."
+                                continue
+                            fi
+                        fi
+
+                        if ! __copyet_mod_validate_id "$mn_in" 1; then
+                            __copyet_ui_err "Invalid module name '${mn_in}': $(__copyet_mod_invalid_reason "$mn_in" "module")."
+                            continue
+                        fi
+
+                        local chk_base="" chk_ver="" chk_file=""
+                        case "$mn_in" in
+                            */*)
+                                chk_base="${mn_in%%/*}"
+                                chk_ver="${mn_in#*/}"
+                                chk_file="${check_root}/${chk_base}/${chk_ver}.copyet"
+                                if [ -f "${check_root}/${chk_base}.copyet" ]; then
+                                    __copyet_ui_err "Collision: flat module '${chk_base}.copyet' already exists under ${check_root}. Choose a different name or promote it with 'pyet manage rename'."
+                                    continue
+                                fi
+                                ;;
+                            *)
+                                chk_base="$mn_in"
+                                chk_file="${check_root}/${mn_in}.copyet"
+                                if [ -d "${check_root}/${chk_base}" ]; then
+                                    __copyet_ui_err "Collision: versioned folder '${chk_base}/' already exists under ${check_root}. Use '${chk_base}/<version>' instead."
+                                    continue
+                                fi
+                                ;;
+                        esac
+
+                        if [ -e "$chk_file" ] && [ "$force" -eq 0 ]; then
+                            __copyet_ui_err "Module '${mn_in}' already exists (${chk_file}). Choose another name or re-run with --force."
+                            continue
+                        fi
+                        mod_name="$mn_in"
+                        if [[ "$mod_name" != */* ]]; then
+                            set_default=0
+                        fi
+                        break
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    if [ "$mn_back" -eq 1 ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    fi
+                    step_hist+=("mod_name")
+                    if [ "$mode" = "create" ]; then
+                        step="storage"
+                    else
+                        step="tags"
+                    fi
+                    ;;
+
+                storage)
+                    __copyet_create_render_step "Storage location"
+                    local preview_path="" display_path="" preview_gbase=""
+                    if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
+                        preview_gbase="$(__copyet_create_global_storage_base)"
+                    fi
+                    preview_path="$(__copyet_create_default_target_path "$mod_type" "$mod_name" "$is_global" "$preview_gbase")"
+                    display_path="$(__copyet_create_tilde_path "$preview_path")"
+
+                    printf '\n'
+                    __copyet_ui_info "Environment storage location:"
+                    __copyet_ui_info "(1) Default: ${display_path}"
+                    if [ "$storage_mode" = "custom" ] && [ -n "$custom_target_path" ]; then
+                        __copyet_ui_info "(2) Custom path  (current: $(__copyet_create_tilde_path "$custom_target_path"))"
+                    else
+                        __copyet_ui_info "(2) Custom path"
+                    fi
+                    __copyet_ui_nav_line "sub"
+
+                    local path_sel="" st_done=0
+                    while [ "$st_done" -eq 0 ]; do
+                        printf '\n'
+                        __copyet_ui_prompt "Select [1-2] (default 1): "
+                        if ! IFS= read -r path_sel; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        path_sel="$(__copyet_mod_trim "$path_sel")"
+                        [ -n "$path_sel" ] || path_sel="1"
+                        case "${path_sel,,}" in
+                            "<"|0|back)
+                                step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                                unset "step_hist[$((${#step_hist[@]} - 1))]"
+                                st_done=2
+                                ;;
+                            1)
+                                storage_mode="default"
+                                custom_target_path=""
+                                target_path=""
+                                st_done=1
+                                ;;
+                            2)
+                                local cpath_in=""
+                                local cpath_prompt="Custom path ('<' to go back): "
+                                [ -n "$custom_target_path" ] && cpath_prompt="Custom path [${custom_target_path}]: "
+                                printf '\n'
+                                if ! __copyet_ui_read cpath_in "$cpath_prompt" 1; then
+                                    wiz_abort_msg="Cancelled."
+                                    wiz_abort_rc=0
+                                    step="ABORT"
+                                    break
+                                fi
+                                cpath_in="$(__copyet_mod_trim "$cpath_in")"
+                                [ "$cpath_in" = "<" ] && continue
+                                if [ -z "$cpath_in" ]; then
+                                    if [ -n "$custom_target_path" ]; then
+                                        cpath_in="$custom_target_path"
+                                    else
+                                        __copyet_ui_err "Custom path cannot be empty (or enter '<' to go back)."
+                                        continue
+                                    fi
+                                fi
+                                storage_mode="custom"
+                                custom_target_path="$cpath_in"
+                                target_path="$cpath_in"
+                                st_done=1
+                                ;;
+                            *)
+                                __copyet_ui_err "Invalid choice '${path_sel}': enter 1, 2, or '<' to go back."
+                                ;;
+                        esac
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    [ "$st_done" -eq 2 ] && continue
+                    step_hist+=("storage")
+                    step="tags"
+                    ;;
+
+                tags)
+                    __copyet_create_render_step "Tags"
+                    printf '\n'
+                    if [ -n "$tags" ]; then
+                        __copyet_ui_nav_line "sub" "(Enter to keep, '-' to clear)"
+                    else
+                        __copyet_ui_nav_line "sub" "(Enter to skip)"
+                    fi
+                    local tags_in=""
+                    local tags_prompt="Optional tags (comma-separated, Enter to skip): "
+                    [ -n "$tags" ] && tags_prompt="Optional tags [${tags}]: "
+                    printf '\n'
+                    __copyet_ui_prompt "$tags_prompt"
+                    if ! IFS= read -r tags_in; then
+                        wiz_abort_msg="Cancelled."
+                        wiz_abort_rc=0
+                        break
+                    fi
+                    tags_in="$(__copyet_mod_trim "$tags_in")"
+                    if [ "$tags_in" = "<" ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    elif [ "$tags_in" = "-" ]; then
+                        tags=""
+                    elif [ -n "$tags_in" ]; then
+                        tags="$tags_in"
+                    fi
+                    step_hist+=("tags")
+                    step="info"
+                    ;;
+
+                info)
+                    __copyet_create_render_step "Description"
+                    printf '\n'
+                    if [ -n "$info_text" ]; then
+                        __copyet_ui_nav_line "sub" "(Enter to keep, '-' to clear)"
+                    else
+                        __copyet_ui_nav_line "sub" "(Enter to skip)"
+                    fi
+                    local info_in=""
+                    local info_prompt="Short description (optional, Enter to skip): "
+                    [ -n "$info_text" ] && info_prompt="Short description [${info_text}]: "
+                    printf '\n'
+                    __copyet_ui_prompt "$info_prompt"
+                    if ! IFS= read -r info_in; then
+                        wiz_abort_msg="Cancelled."
+                        wiz_abort_rc=0
+                        break
+                    fi
+                    info_in="$(__copyet_mod_trim "$info_in")"
+                    if [ "$info_in" = "<" ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    elif [ "$info_in" = "-" ]; then
+                        info_text=""
+                    elif [ -n "$info_in" ]; then
+                        info_text="$info_in"
+                    fi
+                    step_hist+=("info")
+                    if [[ "$mod_name" == */* ]]; then
+                        step="set_default"
+                    else
+                        step="review"
+                    fi
+                    ;;
+
+                set_default)
+                    __copyet_create_render_step "Default version"
+                    printf '\n'
+                    __copyet_ui_nav_line "sub"
+                    local def_hint="[y/N]" def_cur="n"
+                    if [ "$set_default" -eq 1 ]; then
+                        def_hint="[Y/n]"
+                        def_cur="y"
+                    fi
+                    local def_in="" def_back=0
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "Set as default version for '${mod_name%%/*}'? ${def_hint}: "
+                        if ! IFS= read -r def_in; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        def_in="$(__copyet_mod_trim "$def_in")"
+                        case "${def_in,,}" in
+                            "<"|back)
+                                def_back=1
+                                break
+                                ;;
+                            "")
+                                [ "$def_cur" = "y" ] && set_default=1 || set_default=0
+                                break
+                                ;;
+                            y|yes)
+                                set_default=1
+                                break
+                                ;;
+                            n|no)
+                                set_default=0
+                                break
+                                ;;
+                            *)
+                                __copyet_ui_err "Enter 'y', 'n', or '<' to go back."
+                                ;;
+                        esac
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    if [ "$def_back" -eq 1 ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    fi
+                    step_hist+=("set_default")
+                    step="review"
+                    ;;
+
+                review)
+                    __copyet_create_render_step "Review & Confirm"
+                    local verb="create"
+                    if [ "$mode" = "adopt" ]; then
+                        verb="adopt"
+                    elif [ "$mod_type" = "apptainer" ]; then
+                        verb="pull & register"
+                    else
+                        verb="create & register"
+                    fi
+
+                    printf '\n'
+                    __copyet_ui_info "(1) Confirm & ${verb}"
+                    __copyet_ui_nav_line "sub"
+
+                    local rev_in="" rev_back=0
+                    while true; do
+                        printf '\n'
+                        __copyet_ui_prompt "Proceed [1] (default 1, or '<' to edit): "
+                        if ! IFS= read -r rev_in; then
+                            wiz_abort_msg="Cancelled."
+                            wiz_abort_rc=0
+                            step="ABORT"
+                            break
+                        fi
+                        rev_in="$(__copyet_mod_trim "$rev_in")"
+                        [ -n "$rev_in" ] || rev_in="1"
+                        case "${rev_in,,}" in
+                            1|y|yes)
+                                wiz_done=1
+                                break
+                                ;;
+                            "<"|0|back|n|no)
+                                rev_back=1
+                                break
+                                ;;
+                            *)
+                                __copyet_ui_err "Enter 1 to proceed, or '<' to go back."
+                                ;;
+                        esac
+                    done
+                    [ "$step" = "ABORT" ] && break
+                    if [ "$rev_back" -eq 1 ]; then
+                        step="${step_hist[$((${#step_hist[@]} - 1))]}"
+                        unset "step_hist[$((${#step_hist[@]} - 1))]"
+                        continue
+                    fi
+                    ;;
+            esac
         done
 
-        if [ "$mode" = "adopt" ]; then
-            local adopt_mod_root=""
-            local adopt_global_base=""
-            if [ "$is_global" -eq 1 ]; then
-                if [ -n "$global_cat" ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
-                    adopt_mod_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${global_cat}"
-                fi
-                adopt_global_base="$(__copyet_create_global_storage_base)"
-            else
-                adopt_mod_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
-            fi
+        # Always exit Alt-screen before running external build/pull tools or returning!
+        __copyet_ui_alt_leave
+        __copyet_create_cleanup_wizard_vars
 
-            if [ "$domain" = "python" ]; then
-                __copyet_detect_unmanaged_python "$adopt_mod_root" "$adopt_global_base" "$is_global"
-            else
-                __copyet_detect_unmanaged_containers "$adopt_mod_root" "$adopt_global_base" "$is_global"
-            fi
-
-            printf '\n'
-            if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
-                if [ "$domain" = "python" ]; then
-                    __copyet_ui_header "Unmanaged Python environments found:"
-                else
-                    __copyet_ui_header "Unmanaged container images found:"
-                fi
-
-                local u_idx=0 u_limit="${#__COPYET_UNMANAGED_PATHS[@]}"
-                [ "$u_limit" -gt 30 ] && u_limit=30
-                for ((u_idx = 0; u_idx < u_limit; u_idx++)); do
-                    local u_disp="${__COPYET_UNMANAGED_PATHS[$u_idx]}"
-                    if [ -n "${HOME:-}" ] && [[ "$u_disp" == "${HOME}/"* ]]; then
-                        local tilde='~'
-                        u_disp="${tilde}/${u_disp#"${HOME}/"}"
-                    fi
-                    __copyet_ui_info "($((u_idx + 1))) ${u_disp}  $(__copyet_ui_type_badge "${__COPYET_UNMANAGED_TYPES[$u_idx]}")"
-                done
-                if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$u_limit" ]; then
-                    __copyet_ui_info "... showing ${u_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter path manually for others)"
-                fi
-                __copyet_ui_info "(0) Enter custom path manually"
-
-                local adopt_sel=""
-                printf '\n'
-                __copyet_ui_read adopt_sel "Select target [0-${u_limit}] (or type path): " 1 || return 1
-                adopt_sel="$(__copyet_mod_trim "$adopt_sel")"
-
-                if [ "$adopt_sel" = "0" ] || [ -z "$adopt_sel" ]; then
-                    printf '\n'
-                    if [ "$domain" = "python" ]; then
-                        __copyet_ui_read target_path "Path to Python env or folder to scan (Enter to cancel): " 1 || return 0
-                    else
-                        __copyet_ui_read target_path "Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): " 1 || return 0
-                    fi
-                elif [[ "$adopt_sel" =~ ^[0-9]+$ ]] && [ "$adopt_sel" -ge 1 ] && [ "$adopt_sel" -le "$u_limit" ]; then
-                    target_path="${__COPYET_UNMANAGED_PATHS[$((adopt_sel - 1))]}"
-                else
-                    target_path="$adopt_sel"
-                fi
-            else
-                if [ "$domain" = "python" ]; then
-                    __copyet_ui_info "No unmanaged Python environments detected in standard folders."
-                    printf '\n'
-                    __copyet_ui_read target_path "Path to Python env or folder to scan (Enter to cancel): " 1 || return 0
-                else
-                    __copyet_ui_info "No unmanaged container images detected in standard folders."
-                    printf '\n'
-                    __copyet_ui_read target_path "Path to container image (.sif/sandbox) or folder to scan (Enter to cancel): " 1 || return 0
-                fi
-            fi
-            target_path="$(__copyet_mod_trim "$target_path")"
-            if [ -z "$target_path" ]; then
+        if [ "$wiz_done" -ne 1 ]; then
+            if __copyet_ui_was_interrupted; then
+                __copyet_ui_clear_interrupted
                 __copyet_ui_info "Cancelled."
                 return 0
             fi
-
-            if ! __copyet_detect_adopt_target "$target_path"; then
-                # If user entered a plain directory, scan 1 level deep and show a picker
-                local scan_dir="$target_path"
-                if [ "$scan_dir" = "~" ]; then
-                    scan_dir="${HOME:-}"
-                elif [[ "$scan_dir" == \~/* ]]; then
-                    scan_dir="${HOME:-}/${scan_dir#\~/}"
-                fi
-
-                if [ -d "$scan_dir" ]; then
-                    local resolved_scan=""
-                    if resolved_scan="$(cd -L -- "$scan_dir" 2>/dev/null && pwd -L)"; then
-                        scan_dir="$resolved_scan"
-                    fi
-                    __copyet_detect_scan_dir_targets "$scan_dir" "$domain" "$adopt_mod_root" "$is_global"
-
-                    if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt 0 ]; then
-                        local d_disp="$scan_dir"
-                        if [ -n "${HOME:-}" ] && [[ "$d_disp" == "${HOME}/"* ]]; then
-                            local tilde='~'
-                            d_disp="${tilde}/${d_disp#"${HOME}/"}"
-                        fi
-                        printf '\n'
-                        if [ "$domain" = "python" ]; then
-                            __copyet_ui_header "Unmanaged Python environments in ${d_disp}:"
-                        else
-                            __copyet_ui_header "Unmanaged container images in ${d_disp}:"
-                        fi
-
-                        local d_idx=0 d_limit="${#__COPYET_UNMANAGED_PATHS[@]}" d_base=""
-                        [ "$d_limit" -gt 30 ] && d_limit=30
-                        for ((d_idx = 0; d_idx < d_limit; d_idx++)); do
-                            d_base="$(basename -- "${__COPYET_UNMANAGED_PATHS[$d_idx]}")"
-                            __copyet_ui_info "($((d_idx + 1))) ${d_base}  $(__copyet_ui_type_badge "${__COPYET_UNMANAGED_TYPES[$d_idx]}")"
-                        done
-                        if [ "${#__COPYET_UNMANAGED_PATHS[@]}" -gt "$d_limit" ]; then
-                            __copyet_ui_info "... showing ${d_limit} of ${#__COPYET_UNMANAGED_PATHS[@]} unmanaged targets (enter direct path for others)"
-                        fi
-                        if [ "${__COPYET_UNMANAGED_MANAGED_COUNT:-0}" -gt 0 ]; then
-                            __copyet_ui_info "(${__COPYET_UNMANAGED_MANAGED_COUNT} already registered in copyet — hidden; pass a direct path to add another module)"
-                        fi
-                        __copyet_ui_info "(0) Cancel"
-
-                        local dir_sel=""
-                        while true; do
-                            printf '\n'
-                            __copyet_ui_prompt "Select target [0-${d_limit}]: "
-                            IFS= read -r dir_sel || { __copyet_ui_info "Cancelled."; return 0; }
-                            dir_sel="$(__copyet_mod_trim "$dir_sel")"
-                            case "$dir_sel" in
-                                0|cancel|exit|quit|"")
-                                    __copyet_ui_info "Cancelled."
-                                    return 0
-                                    ;;
-                            esac
-                            if [[ "$dir_sel" =~ ^[0-9]+$ ]] && [ "$dir_sel" -ge 1 ] && [ "$dir_sel" -le "$d_limit" ]; then
-                                break
-                            fi
-                            __copyet_ui_err "Invalid choice '${dir_sel}': enter 1-${d_limit}, or 0 to cancel."
-                        done
-                        target_path="${__COPYET_UNMANAGED_PATHS[$((dir_sel - 1))]}"
-                        if ! __copyet_detect_adopt_target "$target_path"; then
-                            __copyet_ui_err "$__COPYET_ADOPT_HINT"
-                            return 1
-                        fi
-                    elif [ "${__COPYET_UNMANAGED_MANAGED_COUNT:-0}" -gt 0 ]; then
-                        __copyet_ui_err "All ${__COPYET_UNMANAGED_MANAGED_COUNT} target(s) in '${scan_dir}' are already registered in copyet. Enter a direct file/env path to create another module."
-                        return 1
-                    else
-                        if [ "$domain" = "python" ]; then
-                            __copyet_ui_err "No Conda or Python venv environments found in '${scan_dir}'."
-                        else
-                            __copyet_ui_err "No Apptainer/Singularity images (.sif/.simg or sandbox) found in '${scan_dir}'."
-                        fi
-                        return 1
-                    fi
-                else
-                    __copyet_ui_err "$__COPYET_ADOPT_HINT"
-                    return 1
-                fi
-            fi
-
-            target_path="$__COPYET_ADOPT_RESOLVED_PATH"
-            mod_type="$__COPYET_ADOPT_TYPE"
-            provider="$__COPYET_ADOPT_PROVIDER"
-            source_ref="$__COPYET_ADOPT_SOURCE"
-            manager="$__COPYET_ADOPT_MANAGER"
-
-            printf '\n'
-            if [ "$domain" = "python" ] && [ "$mod_type" = "apptainer" ]; then
-                __copyet_ui_warn "Path looks like a container image; continuing adoption as 'apptainer'."
-            elif [ "$domain" = "container" ] && [ "$mod_type" != "apptainer" ]; then
-                __copyet_ui_warn "Path looks like a '${mod_type}' environment; continuing adoption as '${mod_type}'."
-            fi
-
-            __copyet_ui_kv "Detected target" "$(__copyet_ui_type_text "$mod_type")" 16
-            __copyet_ui_kv "Inferred history" "$__COPYET_ADOPT_HINT" 16
-            __copyet_ui_kv "Matched provider" "${provider} (${source_ref}) $(__copyet_ui_type_badge "$manager")" 16
-
-            # Warn if adopting a private or non-world-readable target into a global module
-            if [ "$is_global" -eq 1 ]; then
-                if [ -n "${HOME:-}" ] && [[ "$target_path" == "${HOME}/"* ]]; then
-                    __copyet_ui_warn "Target is inside your personal \$HOME directory; other users may not be able to read this global module."
-                elif command -v stat >/dev/null 2>&1; then
-                    local tmode=""
-                    tmode="$(stat -L -c '%a' "$target_path" 2>/dev/null || true)"
-                    if [[ "$tmode" =~ ^[0-7]+$ ]] && [ $(( 8#${tmode} & 8#004 )) -eq 0 ]; then
-                        __copyet_ui_warn "Target lacks world-read permission (mode ${tmode}); other users may be unable to load this global module."
-                    fi
-                fi
-            fi
-
-            printf '\n'
-            if [ "$__COPYET_ADOPT_AMBIGUOUS" -eq 1 ]; then
-                __copyet_ui_warn "Original provider missing or ambiguous; choose a working provider below."
-                __copyet_create_pick_provider_interactive "$mod_type" || return 1
-                provider="$__COPYET_EC_PROV"
-                source_ref="$__COPYET_EC_SRC"
-                manager="$__COPYET_EC_MGR"
-            elif ! __copyet_ui_confirm "Confirm provider?" "y"; then
-                __copyet_create_pick_provider_interactive "$mod_type" || return 1
-                provider="$__COPYET_EC_PROV"
-                source_ref="$__COPYET_EC_SRC"
-                manager="$__COPYET_EC_MGR"
-            fi
-        else
-            __copyet_create_pick_provider_interactive "$mod_type" || return 1
-            provider="$__COPYET_EC_PROV"
-            source_ref="$__COPYET_EC_SRC"
-            manager="$__COPYET_EC_MGR"
-
-            if [ "$mod_type" = "conda" ]; then
-                local def_py="${__COPYET_CFG_DEFAULT_PYTHON:-latest}"
-                printf '\n'
-                __copyet_ui_info "Python version for this Conda environment:"
-                __copyet_ui_info "  - Specific version (e.g., 3.11, 3.12)"
-                __copyet_ui_info "  - Press Enter or 'latest' for the newest compatible Python"
-                __copyet_ui_info "  - 'none' for a non-Python environment"
-                __copyet_ui_info "Tip: Match Python to the packages you plan to install (ML/GPU stacks often lag newest Python)."
-                printf '\n'
-                __copyet_ui_prompt "Python version [${def_py}]: "
-                IFS= read -r py_ver || py_ver=""
-                py_ver="$(__copyet_mod_trim "$py_ver")"
-                [ -n "$py_ver" ] || py_ver="$def_py"
-
-                local ch_sel="" custom_ch="" ch_item=""
-                printf '\n'
-                __copyet_ui_info "Conda channel source:"
-                __copyet_ui_info "(1) conda-forge (recommended — open-source, avoids Anaconda ToS)"
-                __copyet_ui_info "(2) Provider default channels (uses ~/.condarc or site .condarc)"
-                __copyet_ui_info "(3) Custom channel(s)"
-                printf '\n'
-                __copyet_ui_prompt "Select [1-3] (default 1): "
-                IFS= read -r ch_sel || ch_sel=""
-                ch_sel="$(__copyet_mod_trim "$ch_sel")"
-                [ -n "$ch_sel" ] || ch_sel="1"
-                case "$ch_sel" in
-                    1)
-                        override_channels=1
-                        conda_channels=("conda-forge")
-                        ;;
-                    2)
-                        override_channels=0
-                        conda_channels=()
-                        ;;
-                    3)
-                        printf '\n'
-                        __copyet_ui_prompt "Channel name(s) or URL(s) (space-separated): "
-                        IFS= read -r custom_ch || custom_ch=""
-                        local ch_parts=()
-                        read -r -a ch_parts <<< "$custom_ch"
-                        if [ "${#ch_parts[@]}" -gt 0 ]; then
-                            for ch_item in "${ch_parts[@]}"; do
-                                [ -n "$ch_item" ] && conda_channels+=("$ch_item")
-                            done
-                        fi
-                        printf '\n'
-                        if __copyet_ui_confirm "Override default channels?" "y"; then
-                            override_channels=1
-                        fi
-                        ;;
-                    *)
-                        __copyet_ui_err "Invalid channel selection: '${ch_sel}'"
-                        return 1
-                        ;;
-                esac
-            elif [ "$mod_type" = "apptainer" ]; then
-                printf '\n'
-                __copyet_ui_prompt "Container URI (e.g. docker://repo/image:tag): "
-                IFS= read -r uri || return 1
-                uri="$(__copyet_mod_trim "$uri")"
-            fi
-        fi
-
-        # For Global scope without pre-selected category, choose section/category now (right before naming)
-        if [ "$is_global" -eq 1 ] && [ -z "$global_cat" ]; then
-            local cat_rc=0
-            __copyet_registry_pick_global_cat_interactive "create" "Cancel" || cat_rc=$?
-            [ "$cat_rc" -eq 10 ] || [ "$cat_rc" -eq 11 ] && return 0
-            [ "$cat_rc" -eq 0 ] || return "$cat_rc"
-            global_cat="$__COPYET_PICKED_GLOBAL_CAT"
-        fi
-
-        # Resolve target module root early so we can list existing modules & validate immediately
-        local check_root=""
-        if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
-            local check_cat="${global_cat:-${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}}"
-            check_root="${__COPYET_CFG_GLOBAL_MODULES_DIR}/${check_cat}"
-        else
-            check_root="${__COPYET_CFG_USER_MODULES_DIR:-${HOME}/.local/share/copyet/modules}"
-        fi
-
-        if [ "$is_global" -eq 1 ]; then
-            printf '\n'
-            __copyet_ui_info "Category: ${global_cat} (section only — include software name below)"
-        fi
-
-        if [ -d "$check_root" ]; then
-            __copyet_registry_scan_root "$check_root" >/dev/null 2>&1 || true
-            if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
-                local existing_summary="" ex_id="" ex_cnt=0
-                for ex_id in "${__COPYET_SCAN_IDS[@]}"; do
-                    if [ "$ex_cnt" -ge 12 ]; then
-                        existing_summary="${existing_summary}, ... (+$(( ${#__COPYET_SCAN_IDS[@]} - ex_cnt )) more)"
-                        break
-                    fi
-                    if [ -z "$existing_summary" ]; then
-                        existing_summary="$ex_id"
-                    else
-                        existing_summary="${existing_summary}, ${ex_id}"
-                    fi
-                    ex_cnt=$((ex_cnt + 1))
-                done
-                [ "$is_global" -eq 0 ] && printf '\n'
-                __copyet_ui_info "Existing modules: ${existing_summary}"
-            fi
-        fi
-
-        while true; do
-            printf '\n'
-            __copyet_ui_prompt "Module name (e.g., myenv or app/1.0): "
-            IFS= read -r mod_name || return 1
-            mod_name="$(__copyet_mod_trim "$mod_name")"
-
-            if [ -z "$mod_name" ]; then
-                __copyet_ui_err "Module name is required. Please enter a name."
-                continue
-            fi
-
-            if ! __copyet_mod_validate_id "$mod_name" 1; then
-                __copyet_ui_err "Invalid module name '${mod_name}': $(__copyet_mod_invalid_reason "$mod_name" "module")."
-                continue
-            fi
-
-            local chk_base="" chk_ver="" chk_file=""
-            case "$mod_name" in
-                */*)
-                    chk_base="${mod_name%%/*}"
-                    chk_ver="${mod_name#*/}"
-                    chk_file="${check_root}/${chk_base}/${chk_ver}.copyet"
-                    if [ -f "${check_root}/${chk_base}.copyet" ]; then
-                        __copyet_ui_err "Collision: flat module '${chk_base}.copyet' already exists under ${check_root}. Choose a different name or promote it with 'pyet manage rename'."
-                        continue
-                    fi
-                    ;;
-                *)
-                    chk_base="$mod_name"
-                    chk_file="${check_root}/${mod_name}.copyet"
-                    if [ -d "${check_root}/${chk_base}" ]; then
-                        __copyet_ui_err "Collision: versioned folder '${chk_base}/' already exists under ${check_root}. Use '${chk_base}/<version>' instead."
-                        continue
-                    fi
-                    ;;
-            esac
-
-            if [ -e "$chk_file" ] && [ "$force" -eq 0 ]; then
-                __copyet_ui_err "Module '${mod_name}' already exists (${chk_file}). Choose another name or re-run with --force."
-                continue
-            fi
-            break
-        done
-
-        if [ "$mode" = "create" ] && [ -n "$mod_name" ]; then
-            local preview_path="" display_path="" path_sel=""
-            local preview_gbase=""
-            if [ "$is_global" -eq 1 ] && [ -n "${__COPYET_CFG_GLOBAL_MODULES_DIR:-}" ]; then
-                preview_gbase="$(__copyet_create_global_storage_base)"
-            fi
-            preview_path="$(__copyet_create_default_target_path "$mod_type" "$mod_name" "$is_global" "$preview_gbase")"
-            display_path="$preview_path"
-            if [ -n "${HOME:-}" ] && [[ "$display_path" == "${HOME}/"* ]]; then
-                local tilde='~'
-                display_path="${tilde}/${display_path#"${HOME}/"}"
-            fi
-
-            printf '\n'
-            __copyet_ui_info "Environment storage location:"
-            __copyet_ui_info "(1) Default: ${display_path}"
-            __copyet_ui_info "(2) Custom path"
-            printf '\n'
-            __copyet_ui_prompt "Select [1-2] (default 1): "
-            IFS= read -r path_sel || path_sel="1"
-            path_sel="$(__copyet_mod_trim "$path_sel")"
-            [ -n "$path_sel" ] || path_sel="1"
-            case "$path_sel" in
-                1)
-                    target_path=""
-                    ;;
-                2)
-                    printf '\n'
-                    __copyet_ui_read target_path "Custom path: " 1 || return 1
-                    target_path="$(__copyet_mod_trim "$target_path")"
-                    if [ -z "$target_path" ]; then
-                        __copyet_ui_err "Custom path cannot be empty."
-                        return 1
-                    fi
-                    ;;
-                *)
-                    __copyet_ui_err "Invalid selection: '${path_sel}'"
-                    return 1
-                    ;;
-            esac
-        fi
-
-        printf '\n'
-        __copyet_ui_prompt "Optional tags (comma-separated, Enter to skip): "
-        IFS= read -r tags || tags=""
-
-        printf '\n'
-        __copyet_ui_prompt "Short description (optional, Enter to skip): "
-        IFS= read -r info_text || info_text=""
-
-        if [[ "$mod_name" == */* ]]; then
-            printf '\n'
-            if __copyet_ui_confirm "Set as default version for '${mod_name%%/*}'?" "n"; then
-                set_default=1
-            fi
+            [ -n "$wiz_abort_msg" ] && __copyet_ui_info "$wiz_abort_msg"
+            return "$wiz_abort_rc"
         fi
     fi
 

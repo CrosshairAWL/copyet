@@ -189,6 +189,13 @@ test_list_and_tag_filter() {
     assert_contains "$list_out" "alphafold/2.3.2" "list displays global category module"
     assert_contains "$list_err" "Shadowed module 'pytorch/2.4-cuda12.4'" "list emits shadow collision warning to stderr"
 
+    # Versioned modules sort newest-first within each software family (2.10 before 2.4 before nightly)
+    local pt_order="" sc_order=""
+    pt_order="$(printf '%s\n' "$list_out" | grep -oE 'pytorch/[^ ]+' | head -n 3 | tr '\n' ',')"
+    sc_order="$(printf '%s\n' "$list_out" | grep -oE 'scipy/[^ ]+' | tr '\n' ',')"
+    assert_eq "$pt_order" "pytorch/2.4-cuda12.4,pytorch/2.3-cuda12.1,pytorch/dev," "list sorts pytorch versions newest-first before non-numeric tags"
+    assert_eq "$sc_order" "scipy/2.10,scipy/2.4,scipy/nightly," "list sorts scipy versions newest-first (2.10 before 2.4 before nightly)"
+
     # Case-insensitive --tag filter
     tag_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_PREFIX="$GLOBAL_PREFIX" \
         bash --noprofile --norc -c "source '$REPO_ROOT/init/profile.sh'; pyet --no-color list --tag BIO" 2>/dev/null)"

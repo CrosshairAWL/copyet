@@ -98,6 +98,64 @@ __copyet_detect_lmod_matching() {
             fi
         done < <(module -t avail 2>&1 || true)
     fi
+
+    __copyet_detect_sort_lmod_newest
+}
+
+# Sorts __COPYET_DET_LMOD_MATCHES alphabetically by software family (<name>)
+# and newest-first (sort -V -r) within each family (numeric versions before tags).
+__copyet_detect_sort_lmod_newest() {
+    [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 1 ] || return 0
+
+    local item="" fam="" ver=""
+    local families=() sorted=()
+    local num_vers=() other_vers=() has_flat=0
+    local v=""
+
+    while IFS= read -r fam; do
+        [ -n "$fam" ] && families+=("$fam")
+    done < <(
+        for item in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+            printf '%s\n' "${item%%/*}"
+        done | LC_ALL=C sort -u
+    )
+
+    for fam in "${families[@]}"; do
+        num_vers=()
+        other_vers=()
+        has_flat=0
+        for item in "${__COPYET_DET_LMOD_MATCHES[@]}"; do
+            if [ "$item" = "$fam" ]; then
+                has_flat=1
+            elif [ "${item%%/*}" = "$fam" ]; then
+                ver="${item#*/}"
+                if [[ "$ver" =~ ^[0-9] ]]; then
+                    num_vers+=("$ver")
+                else
+                    other_vers+=("$ver")
+                fi
+            fi
+        done
+
+        if [ "${#num_vers[@]}" -gt 0 ]; then
+            while IFS= read -r v; do
+                [ -n "$v" ] && sorted+=("${fam}/${v}")
+            done < <(printf '%s\n' "${num_vers[@]}" | LC_ALL=C sort -V -r)
+        fi
+        if [ "${#other_vers[@]}" -gt 0 ]; then
+            while IFS= read -r v; do
+                [ -n "$v" ] && sorted+=("${fam}/${v}")
+            done < <(printf '%s\n' "${other_vers[@]}" | LC_ALL=C sort -V -r)
+        fi
+        if [ "$has_flat" -eq 1 ]; then
+            sorted+=("$fam")
+        fi
+    done
+
+    if [ "${#sorted[@]}" -gt 0 ]; then
+        __COPYET_DET_LMOD_MATCHES=("${sorted[@]}")
+    fi
+    return 0
 }
 
 # Returns 0 if a PATH-discovered root/binary belongs to an available Lmod module
@@ -233,17 +291,25 @@ __copyet_detect_python_providers() {
         fi
     fi
 
+    local sys_py_cands=()
     for cand in /usr/bin/python3.[0-9]*; do
         [ -x "$cand" ] && [ ! -d "$cand" ] || continue
         base="$(basename -- "$cand")"
         [[ "$base" =~ ^python3\.[0-9]+$ ]] || continue
-        real_p="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
-        if [ -z "${seen_real[$real_p]+x}" ]; then
-            lbl="$(__copyet_detect_python_label "system" "$cand")"
-            __copyet_detect_add_entry "system" "$cand" "venv" "$lbl"
-            seen_real["$real_p"]=1
-        fi
+        sys_py_cands+=("$cand")
     done
+
+    if [ "${#sys_py_cands[@]}" -gt 0 ]; then
+        while IFS= read -r cand; do
+            [ -n "$cand" ] || continue
+            real_p="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+            if [ -z "${seen_real[$real_p]+x}" ]; then
+                lbl="$(__copyet_detect_python_label "system" "$cand")"
+                __copyet_detect_add_entry "system" "$cand" "venv" "$lbl"
+                seen_real["$real_p"]=1
+            fi
+        done < <(printf '%s\n' "${sys_py_cands[@]}" | LC_ALL=C sort -V -r)
+    fi
 
     # 4. Register Lmod Python modules
     if [ "${#__COPYET_DET_LMOD_MATCHES[@]}" -gt 0 ]; then

@@ -249,7 +249,7 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
   - **Scope-aware managed filtering**: user-defined adopt filters against all `COPYET_MODULEPATH` roots; **Global adopt** filters against global category roots only so personal test modules never hide shared targets from global publishing.
   - **1-level folder browsing** (`__copyet_detect_scan_dir_targets`): entering a directory path during adopt scans 1 level deep and displays a numbered picker of unmanaged `.sif`/sandbox images or Conda/venv envs inside it.
   - **Origin heuristics**: infers creator/provider from `conda-meta/history`, `pyvenv.cfg`, or SIF magic headers; global adopt warns if a target lives under `$HOME` or lacks world-read (`o+r`) permission.
-- **Interactive `create` flow**: Scope (if writable global) → Option A 2×2 action menu (`Create Python`, `Pull container`, `Adopt Python`, `Adopt container`) → env/image selection & provider confirm → *(Global only)* category selection right before `Module name` → tags/info/default.
+- **Interactive `create` flow**: Step state machine (`Scope` → `Action` 2×2 → `Provider` [no default, sorted newest-first per software family] → `Build inputs` or `Adopt target/provider` → *(Global)* `Category` → `Module name` → `Storage` → `Tags`/`Info`/`Default` → `Review & Confirm`). Supports `(<) Back` from every section (preserving entered values) and `Ctrl-C` clean cancel, with live Draft summary pinned under Splash card + Breadcrumb.
 
 ### Conda, Venv & Swap-Aware Lmod (`lib/runtimes/{conda,venv}.sh`, `lib/core/state.sh`, `lib/commands/load.sh`)
 
@@ -279,7 +279,8 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 
 Implemented in `lib/core/ui.sh` with clean degradation under `--no-color`, `NO_COLOR`, or non-TTY pipes:
 - **72-column prose wrapping**: `__copyet_ui_info`/`ok`/`warn`/`err` wrap prose at 72 columns total (`| ` flush for info; aligned under message text for `[OK]`/`[WARN]`/`[ERR]`), keeping file paths, compact `Label: /path` lines, commands, and tables unbroken.
-- **Visual affordances**: unified runtime badge colors (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and menu keys (both numbered `(1)`/`(0)` and fixed single-letter `(n)`/`(m)`), bordered splash/summary cards (`__copyet_ui_box`), human-readable validation reasons (`__copyet_mod_invalid_reason`), re-prompt loops on invalid input, and hierarchical `(0) Back` / `(0) Exit` navigation.
+- **Visual affordances**: unified runtime badge colors (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and menu keys (`(1)`/`(0)`, fixed `(n)`/`(m)`, and `(<)` / `(Ctrl-C)`), bordered splash/summary cards (`__copyet_ui_box`), single-line **Breadcrumbs** (`| Path: ...`), live Draft summaries, human-readable validation reasons (`__copyet_mod_invalid_reason`), re-prompt loops on invalid input, and **Alt-screen (ATM mode)** for interactive `pyet create` and `pyet manage` (falling back automatically to Scroll mode on non-TTY, `--no-color`, `NO_COLOR`, or `COPYET_NO_ALTSCREEN=1`, pausing cleanly around external tools, and restoring traps on `INT`/`TERM`).
+- **Newest-first version ordering**: software families remain alphabetical while versions inside each family sort newest-first (`sort -V -r`, numeric versions before non-numeric tags) across both provider lists (`detect.sh`) and versioned `.copyet` modules (`registry.sh` / `pyet list` / `pyet manage`).
 
 ### UI/UX Glossary (Shared Design Vocabulary)
 
@@ -287,11 +288,11 @@ Implemented in `lib/core/ui.sh` with clean degradation under `--no-color`, `NO_C
 | :--- | :--- | :--- |
 | **Splash card** | Bordered title/summary box at the top of a command (`__copyet_ui_box`) | Anchors command identity and purpose |
 | **Breadcrumb** | Single-line path showing current menu depth | e.g., `\| Path: pyet manage > Global > ai-ml` |
-| **Scroll mode** | Standard sequential terminal output (prompts append below previous output) | Default today; keeps prior `ls`/paths visible in scrollback |
-| **Alt-screen (ATM mode)** | Temporary secondary screen (`\033[?1049h` / `\033[?1049l`, like `vim`/`htop`) redrawing each step under a fixed splash card + breadcrumb | Preserves main terminal scrollback; must exit alt-screen before external tools (`conda`, `apptainer`, `$EDITOR`) and on `INT`/`TERM` |
-| **Full-screen clear** | Running `clear` directly on the main terminal screen | Wipes prior terminal output from view (prefer **Alt-screen** over this) |
+| **Scroll mode** | Standard sequential terminal output (prompts append below previous output) | Used for non-TTY, `--no-color`, `NO_COLOR`, `COPYET_NO_ALTSCREEN=1`, and post-confirm build/pull logs |
+| **Alt-screen (ATM mode)** | Temporary secondary screen (`\033[?1049h` / `\033[?1049l`, like `vim`/`htop`) redrawing each step under a fixed splash card + breadcrumb + draft summary | Active in TTY interactive `pyet create` and `pyet manage`; preserves main scrollback; exits cleanly before `conda`/`apptainer`/`$EDITOR`, final `[OK]` output, and on `INT`/`TERM` |
+| **Full-screen clear** | Running `clear` directly on the main terminal screen | Wipes prior terminal output from view (avoid; use **Alt-screen** instead) |
 | **In-place redraw** | Moving cursor up (`\033[u`/`\033[J`) to overwrite recent lines in main screen | Fragile in Pure Bash when panes scroll or wrap (avoid) |
-| **Back navigation** | `(0) Back` steps up one menu level; `(0) Exit` appears only at top level | Always exits cleanly on `EOF` / `Ctrl-D` |
+| **Back navigation** | `(<) Back   (Ctrl-C) Cancel` on sub-screens steps back one level preserving prior values; `(0) Exit` appears at top level | Zero collision with arbitrary free-text input; exits cleanly on `Ctrl-C` / `EOF` |
 | **Re-prompt loop** | Invalid input prints the exact reason and re-asks the same prompt instead of exiting | Prevents losing multi-step progress on typos |
 | **Fixed action key** | Permanent single-letter shortcut for non-list actions so keys never shift as list length changes | `(n)` Create new category, `(m)` Manage categories |
 
@@ -303,4 +304,3 @@ Implemented in `lib/core/ui.sh` with clean degradation under `--no-color`, `NO_C
 - `uv` Python/venv provider.
 - Optional standalone import/migration converters for legacy shell-wrapper module files.
 - Optional symlinked global category directories and enhanced memory/cgroup limiter support.
-- Planned interactive UI/UX polish (`Breadcrumb` trails and optional `Alt-screen` evaluation for `pyet manage` / `pyet create`).

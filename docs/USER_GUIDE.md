@@ -181,7 +181,7 @@ pyet unuse /share/projects/lab-a/copyet-modules
 
 ## 4. Create or Adopt Environments (`create`)
 
-Run **`pyet create`** with no arguments (or **`pyet create --global [category]`** for shared cluster modules) for the interactive wizard, or pass CLI flags for scripted workflows. Users with POSIX write permission to `COPYET_GLOBAL_MODULES_DIR` automatically see a **User defined (default) vs. Global** scope and category picker; regular users go straight to their personal modules.
+Run **`pyet create`** with no arguments (or **`pyet create --global [category]`** for shared cluster modules) for the interactive wizard, or pass CLI flags for scripted workflows. On an interactive color TTY, the wizard runs in **Alt-screen mode** with a fixed **Splash card**, **Breadcrumb** (`| Path: ...`), and live **Draft summary** of choices entered so far (set `COPYET_NO_ALTSCREEN=1` or `--no-color` to force Scroll mode). Use **`(<)`** to go back and re-edit any earlier step while preserving entered values, or **`Ctrl-C`** to cancel cleanly at any time. Users with POSIX write permission to `COPYET_GLOBAL_MODULES_DIR` automatically see a **User defined (default) vs. Global** scope picker and delayed category picker right before naming; regular users go straight to their personal modules.
 
 ### Interactive Wizard Example
 
@@ -192,6 +192,7 @@ $ pyet create
 | Create a new Python/container env or adopt an        |
 | existing one into a declarative copyet module.       |
 --------------------------------------------------------
+| Path: pyet create > User
 
 | What would you like to do?
 | (1) Create new Python environment (Conda / Mamba / Venv)
@@ -205,25 +206,30 @@ Select [0-4]: 3
 | Unmanaged Python environments found:
 | (1) ~/old-envs/exp01  [conda]
 | (0) Enter custom path manually
+| (<) Back   (Ctrl-C) Cancel
 
 Select target [0-1] (or type path): 1
 
 | Detected target  : conda
 | Inferred history : created with mamba (~/miniforge3)
 | Matched provider : local (~/miniforge3) [mamba]
+| (<) Back   (Ctrl-C) Cancel
 
 Confirm provider? [Y/n]: y
 
 Module name (e.g., myenv or app/1.0): exp/01
 Optional tags (comma-separated, Enter to skip): ml, cpu
 Short description (optional, Enter to skip): Legacy experiment environment
-
 Set as default version for 'exp'? [y/N]: y
+
+| (1) Confirm & adopt
+| (<) Back   (Ctrl-C) Cancel
+Proceed [1] (default 1, or '<' to edit): 1
 
 | [OK] Module created: ~/.local/share/copyet/modules/exp/01.copyet
 ```
 
-During **adopt**, `pyet create` automatically lists unmanaged Conda, Python `venv`, and `.sif` targets from standard folders (filtering out targets already registered anywhere in `COPYET_MODULEPATH`), and entering a folder path scans 1 level deep so you can pick from a numbered list (with Readline `<TAB>` path completion). For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version matching your target packages), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and offers an explicit **Default (`~/.conda/envs/<slug>`) vs. Custom** storage choice. Attach extra Lmod modules, `PATH` entries, or `[env]` variables afterward via `pyet manage edit`.
+During **adopt**, `pyet create` automatically lists unmanaged Conda, Python `venv`, and `.sif` targets from standard folders (filtering out targets already registered anywhere in `COPYET_MODULEPATH`), and entering a folder path scans 1 level deep so you can pick from a numbered list (with Readline `<TAB>` path completion). Providers are listed newest-first within each software family and require an explicit selection (no accidental default). For new Conda environments, the wizard defaults to **isolated Python (`latest`)** (or any version matching your target packages), defaults to **`conda-forge`** to avoid Anaconda Terms of Service prompts, and offers an explicit **Default (`~/.conda/envs/<slug>`) vs. Custom** storage choice. After **Review & Confirm**, Alt-screen closes cleanly so live create/pull logs and the `Ready to Use` card stay in your terminal scrollback. Attach extra Lmod modules, `PATH` entries, or `[env]` variables afterward via `pyet manage edit`.
 
 ### Non-Interactive Examples
 
@@ -254,7 +260,7 @@ pyet create --mode adopt --path /opt/copyet/images/af2.sif \
 
 ## 5. Manage Versions, Metadata & Cleanup (`manage`)
 
-Run **`pyet manage`** for the interactive menu (`edit`, `set-default`, `rename`, `delete`, `(0) exit`) with a numbered user-module picker (defaults to the active module), or invoke actions directly:
+Run **`pyet manage`** for the interactive menu (`edit`, `set-default`, `rename`, `delete`, `(0) Exit`) with **Alt-screen**, **Breadcrumbs**, `(<) Back   (Ctrl-C) Cancel` sub-screen navigation, and a numbered module picker (sorted newest-first per software family, defaulting to the active module), or invoke actions directly:
 
 - **Interactive `edit`**: Menu-driven editor supporting **1-click import of Lmod modules loaded on the fly**, searchable `module avail` selection, `<TAB>`-completed `PATH` entries, multi-line `[env]` variables, container `[flags]`, tags/description, and `$EDITOR` validation.
 - **Type-aware interactive `rename`**: For Apptainer modules, choose between renaming the module only, renaming only the `.sif` file (updating `env_path`), or renaming both. For Conda and Venv modules, renames the `copyet` module name cleanly while leaving the env directory in place.

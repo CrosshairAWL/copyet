@@ -221,6 +221,30 @@ test_provider_scanning() {
     else
         fail "duplicated loaded Lmod Anaconda3 as system provider: $dedup_out"
     fi
+
+    # Newest-first sorting per software family (families alphabetical, versions descending)
+    local sort_out=""
+    sort_out="$(HOME="$FIX_HOME" PATH="/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            module() {
+                if [ \"\${1:-}\" = \"-t\" ] && [ \"\${2:-}\" = \"avail\" ]; then
+                    cat >&2 <<'AVAIL'
+/shared/apps/modules/all:
+Anaconda3/2024.02-1
+Anaconda3/2024.06-1
+Anaconda3/2025.06-1
+Mamba/23.11.0-0
+AVAIL
+                    return 0
+                fi
+                return 0
+            }
+            source '$REPO_ROOT/lib/providers/detect.sh'
+            __copyet_detect_lmod_matching 'conda|anaconda|mamba'
+            printf '%s\n' \"\${__COPYET_DET_LMOD_MATCHES[@]}\"
+        ")"
+    local expected_order=$'Anaconda3/2025.06-1\nAnaconda3/2024.06-1\nAnaconda3/2024.02-1\nMamba/23.11.0-0'
+    assert_eq "$sort_out" "$expected_order" "sorts Lmod providers alphabetically by family and newest-first within each family"
 }
 
 # --- 2. Forgotten creator/platform adoption heuristics ---
@@ -342,34 +366,38 @@ test_create_cli() {
 
 test_create_interactive_wizard() {
     local out
-    # Option A (3): Adopt existing Python env
+    # Option A (3): Adopt existing Python env (+ Review & Confirm step)
     out="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color create
+            printf '3\n%s\ny\nexp/01\nml, cpu\nLegacy experiment env\ny\n1\n' '$ADOPT_CONDA_LOCAL' | pyet --no-color create
         ")"
 
     assert_contains "$out" "| pyet create ---" "wizard displays bordered splash card"
+    assert_contains "$out" "| Path: pyet create > User" "wizard displays breadcrumb path"
+    assert_contains "$out" "(<) Back   (Ctrl-C) Cancel" "wizard displays unified Back/Cancel footer"
     assert_contains "$out" "What would you like to do?" "wizard starts with Option A 2x2 menu"
     assert_contains "$out" "Detected target  : conda" "wizard displays detected target type"
     assert_contains "$out" "Matched provider : local (${FIX_HOME}/miniforge3) [mamba]" "wizard displays matched local mamba provider"
+    assert_contains "$out" "Review & Confirm" "wizard shows Review & Confirm step before creating"
     assert_contains "$out" "Module created: ${FIX_HOME}/.local/share/copyet/modules/exp/01.copyet" "wizard writes module file"
     assert_contains "$out" "| Ready to Use ---" "wizard prints Ready to Use activation box"
     assert_contains "$out" "pyet load exp/01" "Ready to Use box displays pyet load command"
     assert_contains "$out" "pyet manage edit exp/01" "Ready to Use box points to manage edit for customization"
     assert_eq "$(readlink "${FIX_HOME}/.local/share/copyet/modules/exp/default")" "01.copyet" "wizard sets default symlink when confirmed"
 
-    # Option A (1) Create new Python env -> (1) Conda -> provider 1 -> default Python (latest) -> default channel (conda-forge)
-    # Also test immediate collision check: enter existing 'exp/01' first, then 'wizconda/1.0', then (1) default path
+    # Option A (1) Create new Python env -> (1) Conda -> blank Enter rejected (no default provider!) -> provider 1 ->
+    # default Python (latest) -> default channel (conda-forge) -> existing 'exp/01' rejected -> 'wizconda/1.0' -> default path -> Review (1)
     local cout
     cout="$(HOME="$FIX_HOME" PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nWizard conda env\ny\n' | pyet --no-color create
+            printf '1\n1\n\n1\n\n\nexp/01\nwizconda/1.0\n1\nml\nWizard conda env\ny\n1\n' | pyet --no-color create
         " 2>&1)"
     assert_contains "$cout" "Select Python environment type:" "Option A (1) asks Conda vs Venv"
+    assert_contains "$cout" "Selection required:" "provider picker has no default and re-prompts on blank Enter"
     assert_contains "$cout" "Tip: Match Python to the packages you plan to install" "wizard shows Python version compatibility tip"
     assert_contains "$cout" "Existing modules:" "wizard displays existing user modules before Module name prompt"
     assert_contains "$cout" "Module 'exp/01' already exists" "wizard catches existing module name immediately and re-prompts"
@@ -382,13 +410,13 @@ test_create_interactive_wizard() {
     fi
     assert_contains "$(cat "${FIX_HOME}/.conda/envs/wizconda_1.0/conda-meta/history")" "--override-channels -c conda-forge python" "wizard defaults to conda-forge and latest python"
 
-    # Interactive ToS recovery: Option A (1) -> (1) Conda -> provider 1 -> 3.12 -> provider defaults (2) -> retry with conda-forge (1)
+    # Interactive ToS recovery: Option A (1) -> (1) Conda -> provider 1 -> 3.12 -> provider defaults (2) -> Review (1) -> retry with conda-forge (1)
     local tout
     tout="$(HOME="$FIX_HOME" MOCK_FORCE_TOS_ERR=1 PATH="${MOCK_BIN}:${FIX_HOME}/miniforge3/bin:/usr/bin:/bin" SLURM_JOB_ID=111 \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\n\nn\n1\n' | pyet --no-color create
+            printf '1\n1\n1\n3.12\n2\nwiztos/1.0\n1\n\n\nn\n1\n1\n' | pyet --no-color create
         " 2>&1)"
     assert_contains "$tout" "Retry with conda-forge" "wizard detects CondaToSNonInteractiveError and offers recovery"
     if [ -d "${FIX_HOME}/.conda/envs/wiztos_1.0/conda-meta" ]; then
@@ -413,7 +441,7 @@ test_create_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '3\n1\ny\nadopted-unmanaged/1.0\nml\nPicked from list\ny\n' | pyet --no-color create
+            printf '3\n1\ny\nadopted-unmanaged/1.0\nml\nPicked from list\ny\n1\n' | pyet --no-color create
         " 2>&1)"
     local tilde='~'
     assert_contains "$pick_py_out" "Unmanaged Python environments found:" "adopt lists unmanaged Python environments"
@@ -439,7 +467,7 @@ test_create_interactive_wizard() {
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '4\n1\ny\ntf-adopted/1.0\ngpu\nAdopted SIF\ny\n' | pyet --no-color create
+            printf '4\n1\ny\ntf-adopted/1.0\ngpu\nAdopted SIF\ny\n1\n' | pyet --no-color create
         " 2>&1)"
     assert_contains "$pick_img_out" "Unmanaged container images found:" "container adopt lists unmanaged .sif files"
     assert_contains "$pick_img_out" "${tilde}/containers/unmanaged_tf.sif  [apptainer]" "container adopt picker includes unmanaged .sif"
@@ -497,7 +525,7 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '4\n%s\n1\ny\nbeta-img/1.0\ngpu\nPicked from folder\ny\n' '$shared_sifs' | pyet --no-color create
+            printf '4\n%s\n1\ny\nbeta-img/1.0\ngpu\nPicked from folder\ny\n1\n' '$shared_sifs' | pyet --no-color create
         " 2>&1)"
     if [[ "$dir_img_out" != *"Select module scope:"* ]]; then
         pass "read-only global dir hides scope prompt for regular users"
@@ -528,7 +556,7 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n4\n%s\n1\ny\nn\nuhuk uhuk\nai-ml\nAI & Machine Learning\nbeta-global/1.0\ngpu, ml\nGlobal SIF via wizard\ny\n' '$shared_sifs' | pyet --no-color create
+            printf '2\n4\n%s\n1\ny\nn\nuhuk uhuk\nai-ml\nAI & Machine Learning\nbeta-global/1.0\ngpu, ml\nGlobal SIF via wizard\ny\n1\n' '$shared_sifs' | pyet --no-color create
         " 2>&1)"
     assert_contains "$glob_wiz_out" "Select module scope:" "writable global dir shows scope picker"
     assert_contains "$glob_wiz_out" "(1) beta.sif  [apptainer]" "global adopt still lists target that is only registered in user-defined modules"
@@ -551,7 +579,7 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '4\n%s\ny\nhomewarn/1.0\ntest\nWarn check\nn\n' '$home_sif' | pyet --no-color create --global ai-ml
+            printf '4\n%s\ny\nhomewarn/1.0\ntest\nWarn check\nn\n1\n' '$home_sif' | pyet --no-color create --global ai-ml
         " 2>&1)"
     if [[ "$short_glob_out" != *"Select module scope:"* ]] && [[ "$short_glob_out" != *"Select global section/category"* ]]; then
         pass "pyet create --global <cat> skips scope and category prompts"
@@ -595,7 +623,7 @@ EOF
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '3\n0\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n' '$shared_py' | pyet --no-color create
+            printf '3\n0\n%s\n1\ny\nteam-env/1.0\nml\nPicked python env from folder\ny\n1\n' '$shared_py' | pyet --no-color create
         " 2>&1)"
     assert_contains "$dir_py_out" "Unmanaged Python environments in ${shared_py}:" "entering Python folder opens directory picker"
     assert_contains "$dir_py_out" "team_conda  [conda]" "Python directory picker lists Conda env"
@@ -606,17 +634,26 @@ EOF
         fail "selecting Python env from entered directory did not write module"
     fi
 
-    # Back navigation in pyet create: Option A (1) Python type -> (0) Back -> Option A (3) Adopt -> (n) empty Enter goes back to category picker
+    # Back navigation & value preservation in pyet create:
+    # Global(2) -> Action(1 Python) -> < (Back) -> Action(4 Adopt container) -> path -> y -> (n) new cat -> < (Back to cat list) ->
+    # pick 1 (core) -> name 'backnav/old' -> tags 'gpu' -> desc 'Initial desc' -> default 'n' ->
+    # at Review press '<' -> '<' (default) -> '<' (desc) -> '<' (tags) -> edit name to 'backnav/1.0' ->
+    # Enter (keep tags 'gpu') -> Enter (keep desc 'Initial desc') -> 'y' (default) -> '1' (Confirm!)
     local back_create_out=""
     back_create_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
         bash --noprofile --norc -c "
             source '$LMOD_MOCK'
             source '$REPO_ROOT/init/profile.sh'
-            printf '2\n1\n0\n4\n%s\ny\nn\n\n1\nbacknav/1.0\ntest\nBack nav test\nn\n' '${shared_sifs}/beta.sif' | pyet --no-color create
+            printf '2\n1\n<\n4\n%s\ny\nn\n<\n1\nbacknav/old\ngpu\nInitial desc\nn\n<\n<\n<\n<\nbacknav/1.0\n\n\ny\n1\n' '${shared_sifs}/beta.sif' | pyet --no-color create
         " 2>&1)"
-    assert_contains "$back_create_out" "(0) Back" "sub-menus display (0) Back"
+    assert_contains "$back_create_out" "(<) Back   (Ctrl-C) Cancel" "sub-menus display unified (<) Back   (Ctrl-C) Cancel footer"
+    assert_contains "$back_create_out" "Module name [backnav/old]:" "going Back shows previously entered module name"
+    assert_contains "$back_create_out" "Optional tags [gpu]:" "going Back preserves previously entered tags"
+    assert_contains "$back_create_out" "Short description [Initial desc]:" "going Back preserves previously entered description"
     if [ -f "${shared_glob_mods}/core/backnav/1.0.copyet" ]; then
-        pass "create Back navigation returned from Python type & new-category prompts and completed adoption"
+        pass "create multi-step < Back re-edited module name while preserving prior tags/description"
+        assert_contains "$(cat "${shared_glob_mods}/core/backnav/1.0.copyet")" "tags = gpu" "preserved tags written to re-edited module"
+        assert_contains "$(cat "${shared_glob_mods}/core/backnav/1.0.copyet")" "Initial desc" "preserved description written to re-edited module"
     else
         fail "create Back navigation failed: $back_create_out"
     fi

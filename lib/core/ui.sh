@@ -20,6 +20,7 @@ __copyet_ui_init() {
             ;;
     esac
 
+    __COPYET_UI_COLOR_ON="$enable"
     if [ "$enable" -eq 1 ]; then
         __COPYET_C_RESET=$'\033[0m'
         __COPYET_C_BOLD=$'\033[1m'
@@ -185,7 +186,7 @@ __copyet_ui_wrap_emit() {
 
 __copyet_ui_info() {
     local msg="$1"
-    if [[ "$msg" =~ ^(\([0-9]+\)|\([a-zA-Z]\))([[:space:]].*)$ ]]; then
+    if [[ "$msg" =~ ^(\([0-9]+\)|\([a-zA-Z]\)|\([<]\))([[:space:]].*)$ ]]; then
         printf '| %s%s%s%s%s\n' \
             "${__COPYET_C_BOLD:-}" "${__COPYET_C_CYAN:-}" \
             "${BASH_REMATCH[1]}" "${__COPYET_C_RESET:-}" \
@@ -356,4 +357,200 @@ __copyet_ui_confirm() {
             return 1
             ;;
     esac
+}
+
+# --- Alt-Screen (ATM Mode), Breadcrumbs & Navigation Chrome ---
+
+__copyet_ui_restore_trap() {
+    local sig="$1"
+    local saved="$2"
+    local body=""
+
+    if [ -z "$saved" ]; then
+        trap - "$sig"
+        return 0
+    fi
+
+    # Format emitted by `trap -p <sig>` is: trap -- '<cmd>' SIG<SIG>
+    body="${saved#trap -- \'}"
+    body="${body%\' SIG*}"
+    body="${body//\'\\\'\'/\'}"
+    trap -- "$body" "$sig"
+}
+
+__copyet_ui_alt_supported() {
+    if [ "${COPYET_NO_ALTSCREEN:-0}" = "1" ]; then
+        return 1
+    fi
+    if [ "${__COPYET_UI_COLOR_ON:-0}" -ne 1 ]; then
+        return 1
+    fi
+    if [ -t 0 ] && [ -t 1 ] && [ "${TERM:-}" != "dumb" ]; then
+        return 0
+    fi
+    return 1
+}
+
+__copyet_ui_alt_on_signal() {
+    __COPYET_UI_ALT_INTERRUPTED=1
+    if [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 1 ]; then
+        printf '\033[?1049l'
+        __COPYET_UI_ALT_ACTIVE=0
+    fi
+}
+
+# Enters Alt-screen (when TTY + color supported) and installs INT/TERM cleanup traps.
+# Safe to call in Scroll mode too: installs INT/TERM traps without emitting escapes.
+__copyet_ui_alt_enter() {
+    local depth="${__COPYET_UI_ALT_DEPTH:-0}"
+    __COPYET_UI_ALT_DEPTH=$((depth + 1))
+
+    if [ "$depth" -eq 0 ]; then
+        __COPYET_UI_ALT_INTERRUPTED=0
+        __COPYET_UI_ALT_SAVED_INT="$(trap -p INT || true)"
+        __COPYET_UI_ALT_SAVED_TERM="$(trap -p TERM || true)"
+        trap '__copyet_ui_alt_on_signal' INT TERM
+        if __copyet_ui_alt_supported; then
+            __COPYET_UI_ALT_WANTED=1
+            __COPYET_UI_ALT_ACTIVE=1
+            printf '\033[?1049h\033[2J\033[H'
+        else
+            __COPYET_UI_ALT_WANTED=0
+            __COPYET_UI_ALT_ACTIVE=0
+        fi
+    fi
+    return 0
+}
+
+# Temporarily exits Alt-screen before launching external tools ($EDITOR, conda, apptainer).
+__copyet_ui_alt_pause() {
+    if [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 1 ]; then
+        printf '\033[?1049l'
+        __COPYET_UI_ALT_ACTIVE=0
+    fi
+    return 0
+}
+
+# Resumes Alt-screen after an external tool returns.
+__copyet_ui_alt_resume() {
+    if [ "${__COPYET_UI_ALT_WANTED:-0}" -eq 1 ] && [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 0 ] \
+        && [ "${__COPYET_UI_ALT_INTERRUPTED:-0}" -eq 0 ]; then
+        __COPYET_UI_ALT_ACTIVE=1
+        printf '\033[?1049h\033[2J\033[H'
+    fi
+    return 0
+}
+
+# Exits Alt-screen (if active), restores caller traps, and cleans tracking state.
+__copyet_ui_alt_leave() {
+    local depth="${__COPYET_UI_ALT_DEPTH:-0}"
+    if [ "$depth" -gt 1 ]; then
+        __COPYET_UI_ALT_DEPTH=$((depth - 1))
+        return 0
+    fi
+
+    if [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 1 ]; then
+        printf '\033[?1049l'
+        __COPYET_UI_ALT_ACTIVE=0
+    fi
+    if [ "$depth" -eq 1 ]; then
+        __copyet_ui_restore_trap INT "${__COPYET_UI_ALT_SAVED_INT:-}"
+        __copyet_ui_restore_trap TERM "${__COPYET_UI_ALT_SAVED_TERM:-}"
+    fi
+    __COPYET_UI_ALT_DEPTH=0
+    __COPYET_UI_ALT_WANTED=0
+    unset __COPYET_UI_ALT_SAVED_INT __COPYET_UI_ALT_SAVED_TERM
+    return 0
+}
+
+__copyet_ui_was_interrupted() {
+    [ "${__COPYET_UI_ALT_INTERRUPTED:-0}" -eq 1 ]
+}
+
+__copyet_ui_clear_interrupted() {
+    __COPYET_UI_ALT_INTERRUPTED=0
+}
+
+# Prints a single-line breadcrumb path: `| Path: pyet create > Global > ...`
+__copyet_ui_breadcrumb() {
+    local trail="$1"
+    printf '| %sPath:%s %s\n' "${__COPYET_C_DIM:-}" "${__COPYET_C_RESET:-}" "$trail"
+}
+
+__copyet_ui_summary_rule() {
+    printf '|----------------------------------------------------------------------\n'
+}
+
+# Renders the standard top-of-screen chrome for interactive flows:
+#   - In Alt-screen: clears screen, draws splash card, breadcrumb, and optional summary lines.
+#   - In Scroll mode: draws splash card once (caller tracks splash_shown), then breadcrumb + summary.
+# Args: show_splash(0|1) title sub1 sub2 breadcrumb [summary_lines...]
+__copyet_ui_screen_header() {
+    local show_splash="$1"
+    local title="$2"
+    local sub1="$3"
+    local sub2="$4"
+    local breadcrumb="$5"
+    shift 5
+    local summary_lines=("$@")
+    local sline=""
+
+    if [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 1 ]; then
+        printf '\033[2J\033[H'
+        if [ -n "$sub2" ]; then
+            __copyet_ui_box "$title" "$sub1" "$sub2"
+        elif [ -n "$sub1" ]; then
+            __copyet_ui_box "$title" "$sub1"
+        else
+            __copyet_ui_box "$title"
+        fi
+    else
+        if [ "$show_splash" -eq 1 ]; then
+            if [ -n "$sub2" ]; then
+                __copyet_ui_box "$title" "$sub1" "$sub2"
+            elif [ -n "$sub1" ]; then
+                __copyet_ui_box "$title" "$sub1"
+            else
+                __copyet_ui_box "$title"
+            fi
+        fi
+        printf '\n'
+    fi
+
+    if [ -n "$breadcrumb" ]; then
+        __copyet_ui_breadcrumb "$breadcrumb"
+    fi
+
+    if [ "${#summary_lines[@]}" -gt 0 ]; then
+        printf '|\n'
+        for sline in "${summary_lines[@]}"; do
+            printf '| %s\n' "$sline"
+        done
+        __copyet_ui_summary_rule
+    fi
+}
+
+# Prints unified navigation line:
+#   mode="top" -> `| (0) Exit`
+#   mode="sub" -> `| (<) Back   (Ctrl-C) Cancel` [+ optional extra hint]
+__copyet_ui_nav_line() {
+    local mode="${1:-sub}"
+    local extra="${2:-}"
+    local cb="${__COPYET_C_BOLD:-}${__COPYET_C_CYAN:-}"
+    local cr="${__COPYET_C_RESET:-}"
+    local cd="${__COPYET_C_DIM:-}"
+
+    if [ "$mode" = "top" ]; then
+        if [ -n "$extra" ]; then
+            printf '| %s(0)%s Exit   %s%s%s\n' "$cb" "$cr" "$cd" "$extra" "$cr"
+        else
+            printf '| %s(0)%s Exit\n' "$cb" "$cr"
+        fi
+    else
+        if [ -n "$extra" ]; then
+            printf '| %s(<)%s Back   %s(Ctrl-C)%s Cancel   %s%s%s\n' "$cb" "$cr" "$cb" "$cr" "$cd" "$extra" "$cr"
+        else
+            printf '| %s(<)%s Back   %s(Ctrl-C)%s Cancel\n' "$cb" "$cr" "$cb" "$cr"
+        fi
+    fi
 }

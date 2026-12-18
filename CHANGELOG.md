@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Alt-Screen (ATM Mode), Breadcrumbs & Live Draft Summary (`lib/core/ui.sh`, `create.sh`, `manage.sh`, `registry.sh`)**:
+  - Interactive `pyet create` and `pyet manage` now run in **Alt-screen** on interactive color TTYs (falling back automatically to Scroll mode on non-TTY, `--no-color`, `NO_COLOR`, or `COPYET_NO_ALTSCREEN=1`), pausing cleanly around `$EDITOR` and exiting before `conda`/`apptainer` builds, final `[OK]` confirmations, or `Ctrl-C`/`TERM` signals.
+  - Added single-line **Breadcrumbs** (`| Path: ...`), unified `(<) Back   (Ctrl-C) Cancel` sub-screen navigation (collision-free with free-text inputs) alongside `(0) Exit` on top-level menus, and a live **Draft summary** of entered values across `pyet create`.
+- **Full Step State Machine & Review Screen in `pyet create`**:
+  - Rebuilt interactive `pyet create` as a step state machine supporting `(<)` Back and value preservation (`[current: ...]`, Enter to keep) across every section, with Global category + Module naming at the end right before a final **Review & Confirm** step.
+  - Removed the implicit `(default 1)` on provider pickers to prevent accidental wrong-provider selection.
+
+### Changed
+- **Newest-First Version Sorting (`lib/providers/detect.sh`, `lib/core/registry.sh`)**:
+  - Software families remain alphabetical while versions within each family sort newest-first (`sort -V -r`, numeric versions before non-numeric tags) in both provider pickers (`Anaconda3/2025.06-1` before `2024.06-1`) and versioned `.copyet` listings (`pyet list` and `pyet manage`).
+
 ## [0.5.0] - 2026-12-17
 
 Streamlined Option A 2x2 interactive wizard in `pyet create` and automatic POSIX-permission-based interactive Global scope/category menus for `pyet create` and `pyet manage`.

@@ -534,6 +534,35 @@ test_ui_wrapping() {
         __copyet_ui_style_trailing_badge 'system (/usr/bin/python3) [venv]'
     ")"
     assert_eq "$badge_plain_out" "system (/usr/bin/python3) [venv]" "trailing badge emits plain text when color disabled"
+
+    # Alt-screen fallback (non-TTY / no-color must emit zero alt-screen escapes), breadcrumbs, and nav lines
+    local nav_out=""
+    nav_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 0
+        __copyet_ui_alt_enter
+        __copyet_ui_breadcrumb 'pyet create > Global > Module name'
+        __copyet_ui_nav_line top
+        __copyet_ui_nav_line sub
+        __copyet_ui_alt_leave
+    ")"
+    assert_contains "$nav_out" "| Path: pyet create > Global > Module name" "breadcrumb helper formats path cleanly"
+    assert_contains "$nav_out" "| (0) Exit" "top nav line formats (0) Exit"
+    assert_contains "$nav_out" "| (<) Back   (Ctrl-C) Cancel" "sub nav line formats (<) Back   (Ctrl-C) Cancel"
+    if [[ "$nav_out" != *$'\033[?1049h'* ]] && [[ "$nav_out" != *$'\033[?1049l'* ]]; then
+        pass "alt-screen skips ANSI alt-buffer escapes on non-TTY / --no-color"
+    else
+        fail "alt-screen emitted escape sequences on non-TTY / --no-color"
+    fi
+
+    local nav_col_out=""
+    nav_col_out="$(bash --noprofile --norc -c "
+        source '$REPO_ROOT/lib/core/ui.sh'
+        __copyet_ui_init 1
+        __copyet_ui_nav_line sub
+    ")"
+    assert_contains "$nav_col_out" $'\033[1m\033[36m(<)\033[0m Back' "sub nav line highlights (<) in bold cyan"
+    assert_contains "$nav_col_out" $'\033[1m\033[36m(Ctrl-C)\033[0m Cancel' "sub nav line highlights (Ctrl-C) in bold cyan"
 }
 
 test_hot_reload_on_update() {

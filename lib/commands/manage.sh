@@ -285,19 +285,28 @@ __copyet_manage_pick_module_interactive() {
     for idx in "${!cand_ids[@]}"; do
         __copyet_ui_info "($((idx + 1))) ${cand_labels[$idx]}"
     done
-    __copyet_ui_info "(0) ${back_label}"
+    if [ "$back_label" = "Back" ]; then
+        __copyet_ui_nav_line "sub"
+    else
+        __copyet_ui_nav_line "top"
+    fi
 
     local choice="" prompt_str=""
     if [ "$default_num" -gt 0 ]; then
-        prompt_str="Select module [0-${#cand_ids[@]}] (default ${default_num}, or type name): "
+        prompt_str="Select module [1-${#cand_ids[@]}] (default ${default_num}, or type name): "
     else
-        prompt_str="Select module [0-${#cand_ids[@]}] (or type name): "
+        prompt_str="Select module [1-${#cand_ids[@]}] (or type name): "
     fi
 
     while true; do
         printf '\n'
         __copyet_ui_prompt "$prompt_str"
-        IFS= read -r choice || return 11
+        if ! IFS= read -r choice; then
+            if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
+                return 12
+            fi
+            return 11
+        fi
         choice="$(__copyet_mod_trim "$choice")"
 
         if [ -z "$choice" ]; then
@@ -310,7 +319,7 @@ __copyet_manage_pick_module_interactive() {
         fi
 
         case "${choice,,}" in
-            0|back|cancel|exit|quit)
+            "<"|0|back|cancel|exit|quit)
                 [ "$back_label" != "Back" ] && __copyet_ui_info "Cancelled."
                 return 10
                 ;;
@@ -318,7 +327,7 @@ __copyet_manage_pick_module_interactive() {
 
         if [[ "$choice" =~ ^[0-9]+$ ]]; then
             if [ "$choice" -lt 1 ] || [ "$choice" -gt "${#cand_ids[@]}" ]; then
-                __copyet_ui_err "Invalid choice '${choice}': enter 1-${#cand_ids[@]}, or 0 to ${back_label,,}."
+                __copyet_ui_err "Invalid choice '${choice}': enter 1-${#cand_ids[@]}, or '<' to ${back_label,,}."
                 continue
             fi
             __COPYET_EM_PICKED_MOD="${cand_ids[$((choice - 1))]}"
@@ -828,7 +837,15 @@ __copyet_manage_edit_interactive_menu() {
             box_lines+=("Flags     : ${#__COPYET_MOD_FLAGS_LINES[@]} line(s)")
         fi
 
-        printf '\n'
+        if [ "${__COPYET_UI_ALT_ACTIVE:-0}" -eq 1 ]; then
+            printf '\033[2J\033[H'
+            if [ -n "${__COPYET_EM_UI_CRUMB_BASE:-}" ]; then
+                __copyet_ui_breadcrumb "${__COPYET_EM_UI_CRUMB_BASE} > edit > ${mod_id}"
+                printf '\n'
+            fi
+        else
+            printf '\n'
+        fi
         __copyet_ui_box "pyet manage edit: ${mod_id}" "${box_lines[@]}"
 
         printf '\n'
@@ -846,13 +863,18 @@ __copyet_manage_edit_interactive_menu() {
 
         printf '\n'
         __copyet_ui_prompt "Select [0-7] (default 1): "
-        IFS= read -r choice || return 0
+        if ! IFS= read -r choice; then
+            if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
+                return 12
+            fi
+            return 0
+        fi
         choice="$(__copyet_mod_trim "$choice")"
         [ -n "$choice" ] || choice="1"
 
         case "$choice" in
             1) return 0 ;;
-            0) return 10 ;;
+            0|"<") return 10 ;;
             2) __copyet_manage_edit_lmod_menu ;;
             3) __copyet_manage_edit_path_menu ;;
             4) __copyet_manage_edit_env_menu ;;
@@ -887,7 +909,11 @@ __copyet_manage_edit_interactive_menu() {
                     __copyet_ui_err "Failed to stage file for editor."
                     continue
                 fi
-                if ! "$ed" "$tmp_ed"; then
+                __copyet_ui_alt_pause
+                local ed_rc=0
+                "$ed" "$tmp_ed" || ed_rc=$?
+                __copyet_ui_alt_resume
+                if [ "$ed_rc" -ne 0 ]; then
                     rm -f -- "$tmp_ed"
                     __copyet_ui_err "Editor '${ed}' exited with an error; changes ignored."
                     continue
@@ -1210,37 +1236,45 @@ __copyet_manage_rename_interactive() {
             __copyet_ui_info "(1) Rename copyet module name only  (keep .sif file as-is)"
             __copyet_ui_info "(2) Rename container .sif file only (keep module, update env_path)"
             __copyet_ui_info "(3) Rename BOTH module AND .sif file"
-            __copyet_ui_info "(0) Cancel"
+            __copyet_ui_nav_line "sub"
             printf '\n'
 
             local r_sel=""
-            __copyet_ui_prompt "Select [0-3] (default 1): "
-            IFS= read -r r_sel || return 0
+            __copyet_ui_prompt "Select [1-3] (default 1): "
+            if ! IFS= read -r r_sel; then
+                __copyet_ui_was_interrupted && return 12
+                return 0
+            fi
             r_sel="$(__copyet_mod_trim "$r_sel")"
             [ -n "$r_sel" ] || r_sel="1"
 
-            case "$r_sel" in
-                0)
-                    printf '\n'
-                    __copyet_ui_info "Cancelled."
-                    return 0
+            case "${r_sel,,}" in
+                "<"|0|back)
+                    return 10
                     ;;
                 1)
                     printf '\n'
-                    __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
-                    IFS= read -r new_mod || return 0
+                    __copyet_ui_prompt "New module name (e.g., app/2.0, '<' to go back): "
+                    if ! IFS= read -r new_mod; then
+                        __copyet_ui_was_interrupted && return 12
+                        return 0
+                    fi
                     new_mod="$(__copyet_mod_trim "$new_mod")"
+                    [ "$new_mod" = "<" ] && return 10
                     if [ -z "$new_mod" ]; then
+                        __copyet_ui_alt_leave
                         printf '\n'
                         __copyet_ui_info "Cancelled."
                         return 0
                     fi
+                    __copyet_ui_alt_leave
                     printf '\n'
                     __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
                     return $?
                     ;;
                 2)
                     if [ -z "$env_path" ] || [ ! -e "$env_path" ]; then
+                        __copyet_ui_alt_leave
                         __copyet_ui_err "Underlying container image not found: '${env_path}'"
                         return 1
                     fi
@@ -1253,9 +1287,14 @@ __copyet_manage_rename_interactive() {
                     local img_dir="" new_img="" new_target=""
                     img_dir="$(dirname -- "$env_path")"
                     printf '\n'
-                    __copyet_ui_read new_img "New image filename or full path (Enter to cancel): " 1 || return 0
+                    if ! __copyet_ui_read new_img "New image filename or full path ('<' to go back): " 1; then
+                        __copyet_ui_was_interrupted && return 12
+                        return 0
+                    fi
                     new_img="$(__copyet_mod_trim "$new_img")"
+                    [ "$new_img" = "<" ] && return 10
                     if [ -z "$new_img" ]; then
+                        __copyet_ui_alt_leave
                         printf '\n'
                         __copyet_ui_info "Cancelled."
                         return 0
@@ -1265,6 +1304,7 @@ __copyet_manage_rename_interactive() {
                         */*) new_target="$new_img" ;;
                         *)   new_target="${img_dir}/${new_img}" ;;
                     esac
+                    __copyet_ui_alt_leave
                     if [ "$new_target" = "$env_path" ]; then
                         __copyet_ui_info "Image path unchanged."
                         return 0
@@ -1295,19 +1335,26 @@ __copyet_manage_rename_interactive() {
                     ;;
                 3)
                     printf '\n'
-                    __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
-                    IFS= read -r new_mod || return 0
+                    __copyet_ui_prompt "New module name (e.g., app/2.0, '<' to go back): "
+                    if ! IFS= read -r new_mod; then
+                        __copyet_ui_was_interrupted && return 12
+                        return 0
+                    fi
                     new_mod="$(__copyet_mod_trim "$new_mod")"
+                    [ "$new_mod" = "<" ] && return 10
                     if [ -z "$new_mod" ]; then
+                        __copyet_ui_alt_leave
                         printf '\n'
                         __copyet_ui_info "Cancelled."
                         return 0
                     fi
+                    __copyet_ui_alt_leave
                     printf '\n'
                     __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 1 0
                     return $?
                     ;;
                 *)
+                    __copyet_ui_alt_leave
                     __copyet_ui_err "Invalid selection: '${r_sel}'"
                     return 1
                     ;;
@@ -1315,44 +1362,65 @@ __copyet_manage_rename_interactive() {
             ;;
         venv)
             __copyet_ui_info "Note: Python venv directories are kept in place (moving breaks hardcoded shebangs) — renaming copyet module name only."
+            __copyet_ui_nav_line "sub"
             printf '\n'
-            __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
-            IFS= read -r new_mod || return 0
+            __copyet_ui_prompt "New module name (e.g., app/2.0, '<' to go back): "
+            if ! IFS= read -r new_mod; then
+                __copyet_ui_was_interrupted && return 12
+                return 0
+            fi
             new_mod="$(__copyet_mod_trim "$new_mod")"
+            [ "$new_mod" = "<" ] && return 10
             if [ -z "$new_mod" ]; then
+                __copyet_ui_alt_leave
                 printf '\n'
                 __copyet_ui_info "Cancelled."
                 return 0
             fi
+            __copyet_ui_alt_leave
             printf '\n'
             __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
             return $?
             ;;
         conda)
             __copyet_ui_info "Note: Conda env directories are kept in place (renaming clones 2x disk) — renaming copyet module name only."
+            __copyet_ui_nav_line "sub"
             printf '\n'
-            __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
-            IFS= read -r new_mod || return 0
+            __copyet_ui_prompt "New module name (e.g., app/2.0, '<' to go back): "
+            if ! IFS= read -r new_mod; then
+                __copyet_ui_was_interrupted && return 12
+                return 0
+            fi
             new_mod="$(__copyet_mod_trim "$new_mod")"
+            [ "$new_mod" = "<" ] && return 10
             if [ -z "$new_mod" ]; then
+                __copyet_ui_alt_leave
                 printf '\n'
                 __copyet_ui_info "Cancelled."
                 return 0
             fi
+            __copyet_ui_alt_leave
             printf '\n'
             __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
             return $?
             ;;
         *)
+            __copyet_ui_nav_line "sub"
             printf '\n'
-            __copyet_ui_prompt "New module name (e.g., app/2.0, Enter to cancel): "
-            IFS= read -r new_mod || return 0
+            __copyet_ui_prompt "New module name (e.g., app/2.0, '<' to go back): "
+            if ! IFS= read -r new_mod; then
+                __copyet_ui_was_interrupted && return 12
+                return 0
+            fi
             new_mod="$(__copyet_mod_trim "$new_mod")"
+            [ "$new_mod" = "<" ] && return 10
             if [ -z "$new_mod" ]; then
+                __copyet_ui_alt_leave
                 printf '\n'
                 __copyet_ui_info "Cancelled."
                 return 0
             fi
+            __copyet_ui_alt_leave
             printf '\n'
             __copyet_manage_rename "$scope_root" "$old_id" "$new_mod" 0 0
             return $?
@@ -1511,14 +1579,20 @@ __copyet_manage_edit() {
         # Mode 3: Interactive menu-driven field editor
         local edit_rc=0
         __copyet_manage_edit_interactive_menu "$scope_root" "$mod_id" || edit_rc=$?
+        __copyet_ui_alt_leave
         if [ "$edit_rc" -eq 10 ]; then
             __copyet_ui_info "Discarded changes; module unchanged."
+            return 0
+        elif [ "$edit_rc" -eq 12 ]; then
+            __copyet_ui_clear_interrupted
+            __copyet_ui_info "Cancelled."
             return 0
         elif [ "$edit_rc" -ne 0 ]; then
             return "$edit_rc"
         fi
     fi
 
+    __copyet_ui_alt_leave
     if ! __copyet_mod_write "$mod_file"; then
         __copyet_ui_err "Validation failed (${__COPYET_MOD_ERROR}); module unchanged."
         return 1
@@ -1604,15 +1678,27 @@ __copyet_manage_delete() {
             __copyet_ui_info "(1) Unregister from copyet only   (keep ${env_path:-target} on disk)"
             __copyet_ui_info "(2) Delete permanently            (remove module AND ${env_path:-none})"
             __copyet_ui_info "(3) Cancel"
+            __copyet_ui_nav_line "sub"
             printf '\n'
             __copyet_ui_prompt "Select [1-3] (default 3): "
-            IFS= read -r del_choice || return 0
+            if ! IFS= read -r del_choice; then
+                __copyet_ui_alt_leave
+                if __copyet_ui_was_interrupted; then
+                    __copyet_ui_clear_interrupted
+                    __copyet_ui_info "Cancelled — nothing was deleted."
+                fi
+                return 0
+            fi
             del_choice="$(__copyet_mod_trim "$del_choice")"
             [ -n "$del_choice" ] || del_choice="3"
             case "$del_choice" in
+                "<")
+                    return 10
+                    ;;
                 1) remove_target=0 ;;
                 2) remove_target=1 ;;
                 *)
+                    __copyet_ui_alt_leave
                     printf '\n'
                     __copyet_ui_info "Cancelled — nothing was deleted."
                     return 0
@@ -1637,12 +1723,14 @@ __copyet_manage_delete() {
         IFS= read -r danger_reply || danger_reply=""
         danger_reply="$(__copyet_mod_trim "$danger_reply")"
         if [ "$danger_reply" != "yes" ]; then
+            __copyet_ui_alt_leave
             printf '\n'
             __copyet_ui_info "Cancelled — nothing was deleted."
             return 0
         fi
     fi
 
+    __copyet_ui_alt_leave
     if [ "$auto_yes" -eq 0 ]; then
         printf '\n'
     fi
@@ -1677,7 +1765,60 @@ __copyet_manage_delete() {
     return 0
 }
 
-# --- Interactive Global Category Management ---
+# --- Interactive Global Category Management & Screen Chrome ---
+
+__copyet_manage_render_screen() {
+    local crumb_suffix="${1:-}"
+    shift || true
+    local extra_lines=("$@")
+    local show_splash="${__COPYET_EM_FIRST_DRAW:-0}"
+    local crumb="pyet manage"
+    local summary=()
+
+    if [ "${__COPYET_EM_UI_SCOPE_SET:-0}" -eq 1 ]; then
+        if [ "${__COPYET_EM_UI_GLOBAL:-0}" -eq 1 ]; then
+            crumb="${crumb} > Global"
+            if [ -n "${__COPYET_EM_UI_CAT:-}" ]; then
+                crumb="${crumb} > ${__COPYET_EM_UI_CAT}"
+                summary+=("Scope: Global (${__COPYET_EM_UI_CAT})")
+            else
+                summary+=("Scope: Global")
+            fi
+        else
+            crumb="${crumb} > User"
+            summary+=("Scope: User defined")
+        fi
+    fi
+
+    __COPYET_EM_UI_CRUMB_BASE="$crumb"
+    if [ -n "$crumb_suffix" ]; then
+        crumb="${crumb} > ${crumb_suffix}"
+    fi
+
+    if [ "${#extra_lines[@]}" -gt 0 ]; then
+        local el=""
+        for el in "${extra_lines[@]}"; do
+            summary+=("$el")
+        done
+    fi
+
+    __copyet_ui_screen_header "$show_splash" \
+        "pyet manage" \
+        "Edit dependencies/PATH/env/flags, set defaults," \
+        "rename, or delete copyet modules." \
+        "$crumb" \
+        ${summary[@]+"${summary[@]}"}
+    __COPYET_EM_FIRST_DRAW=0
+}
+
+__copyet_manage_cat_redraw_cb() {
+    __copyet_manage_render_screen ""
+}
+
+__copyet_manage_cleanup_ui_vars() {
+    unset __COPYET_EM_FIRST_DRAW __COPYET_EM_UI_SCOPE_SET \
+        __COPYET_EM_UI_GLOBAL __COPYET_EM_UI_CAT __COPYET_EM_UI_CRUMB_BASE
+}
 
 __copyet_manage_pick_writable_cat_from_list() {
     local prompt_label="${1:-Select category}"
@@ -1698,15 +1839,18 @@ __copyet_manage_pick_writable_cat_from_list() {
         fi
         __copyet_ui_info "($((idx + 1))) ${lbl}"
     done
-    __copyet_ui_info "(0) Back"
+    __copyet_ui_nav_line "sub"
 
     while true; do
         printf '\n'
-        __copyet_ui_prompt "${prompt_label} [0-${count}]: "
-        IFS= read -r sel || return 11
+        __copyet_ui_prompt "${prompt_label} [1-${count}]: "
+        if ! IFS= read -r sel; then
+            __copyet_ui_was_interrupted && return 12
+            return 11
+        fi
         sel="$(__copyet_mod_trim "$sel")"
         case "${sel,,}" in
-            0|back|cancel|exit|quit|"")
+            "<"|0|back|cancel|exit|quit|"")
                 return 10
                 ;;
         esac
@@ -1715,11 +1859,11 @@ __copyet_manage_pick_writable_cat_from_list() {
             __COPYET_EM_PICKED_CAT_TITLE="${__COPYET_WRITABLE_GLOBAL_TITLES[$((sel - 1))]}"
             return 0
         fi
-        __copyet_ui_err "Invalid choice '${sel}': enter 1-${count}, or 0 to go back."
+        __copyet_ui_err "Invalid choice '${sel}': enter 1-${count}, or '<' to go back."
     done
 }
 
-# Returns 0 on completed action, 10 on Back to category picker, 11 on EOF, 1 on error.
+# Returns 0 on completed action, 10 on Back to category picker, 11 on EOF, 12 on Ctrl-C, 1 on error.
 __copyet_manage_categories_interactive() {
     while true; do
         if ! __copyet_registry_find_writable_global_cats; then
@@ -1731,6 +1875,7 @@ __copyet_manage_categories_interactive() {
         local can_parent="$__COPYET_WRITABLE_GLOBAL_PARENT"
         local c_sel="" pick_rc=0
 
+        __copyet_manage_render_screen "Manage categories"
         printf '\n'
         __copyet_ui_header "Manage Global Categories (${gdir})"
         if [ "$can_parent" -eq 1 ]; then
@@ -1740,7 +1885,7 @@ __copyet_manage_categories_interactive() {
         else
             __copyet_ui_info "(1) Edit category title (header.txt)"
         fi
-        __copyet_ui_info "(0) Back"
+        __copyet_ui_nav_line "sub"
 
         local max_c=3
         [ "$can_parent" -eq 0 ] && max_c=1
@@ -1748,11 +1893,14 @@ __copyet_manage_categories_interactive() {
         local act_choice=""
         while true; do
             printf '\n'
-            __copyet_ui_prompt "Select action [0-${max_c}]: "
-            IFS= read -r c_sel || return 11
+            __copyet_ui_prompt "Select action [1-${max_c}]: "
+            if ! IFS= read -r c_sel; then
+                __copyet_ui_was_interrupted && return 12
+                return 11
+            fi
             c_sel="$(__copyet_mod_trim "$c_sel")"
             case "${c_sel,,}" in
-                0|back|exit|quit|cancel|"")
+                "<"|0|back|exit|quit|cancel|"")
                     return 10
                     ;;
                 1)
@@ -1768,35 +1916,41 @@ __copyet_manage_categories_interactive() {
                         act_choice="title"
                         break
                     fi
-                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1, or 0 to go back."
+                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1, or '<' to go back."
                     ;;
                 3)
                     if [ "$can_parent" -eq 1 ]; then
                         act_choice="delete"
                         break
                     fi
-                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1, or 0 to go back."
+                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1, or '<' to go back."
                     ;;
                 *)
-                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1-${max_c}, or 0 to go back."
+                    __copyet_ui_err "Invalid choice '${c_sel}': enter 1-${max_c}, or '<' to go back."
                     ;;
             esac
         done
 
         if [ "$act_choice" = "rename" ]; then
+            __copyet_manage_render_screen "Manage categories > Rename"
             pick_rc=0
             __copyet_manage_pick_writable_cat_from_list "Select category to rename" || pick_rc=$?
             [ "$pick_rc" -eq 10 ] && continue
-            [ "$pick_rc" -eq 11 ] && return 11
+            [ "$pick_rc" -eq 11 ] || [ "$pick_rc" -eq 12 ] && return "$pick_rc"
             [ "$pick_rc" -eq 0 ] || return "$pick_rc"
 
             local old_cat="$__COPYET_EM_PICKED_CAT" new_cat="" back_flag=0
             while true; do
                 printf '\n'
-                __copyet_ui_prompt "New folder name for '${old_cat}' (one word; Enter to go back): "
-                IFS= read -r new_cat || return 11
+                __copyet_ui_nav_line "sub" "(Enter to go back)"
+                printf '\n'
+                __copyet_ui_prompt "New folder name for '${old_cat}' (one word): "
+                if ! IFS= read -r new_cat; then
+                    __copyet_ui_was_interrupted && return 12
+                    return 11
+                fi
                 new_cat="$(__copyet_mod_trim "$new_cat")"
-                if [ -z "$new_cat" ]; then
+                if [ -z "$new_cat" ] || [ "$new_cat" = "<" ]; then
                     back_flag=1
                     break
                 fi
@@ -1817,6 +1971,7 @@ __copyet_manage_categories_interactive() {
             done
             [ "$back_flag" -eq 1 ] && continue
 
+            __copyet_ui_alt_leave
             if ! mv "${gdir}/${old_cat}" "${gdir}/${new_cat}"; then
                 __copyet_ui_err "Failed renaming '${old_cat}' -> '${new_cat}'."
                 return 1
@@ -1834,23 +1989,29 @@ __copyet_manage_categories_interactive() {
         fi
 
         if [ "$act_choice" = "title" ]; then
+            __copyet_manage_render_screen "Manage categories > Edit title"
             pick_rc=0
             __copyet_manage_pick_writable_cat_from_list "Select category to edit title" || pick_rc=$?
             [ "$pick_rc" -eq 10 ] && continue
-            [ "$pick_rc" -eq 11 ] && return 11
+            [ "$pick_rc" -eq 11 ] || [ "$pick_rc" -eq 12 ] && return "$pick_rc"
             [ "$pick_rc" -eq 0 ] || return "$pick_rc"
 
             local t_cat="$__COPYET_EM_PICKED_CAT" cur_t="$__COPYET_EM_PICKED_CAT_TITLE" new_t=""
             printf '\n'
             __copyet_ui_info "Category     : ${t_cat}"
             __copyet_ui_info "Current title: ${cur_t:-<default: ${t_cat^^}>}"
+            __copyet_ui_nav_line "sub" "(Enter to go back)"
             printf '\n'
-            __copyet_ui_prompt "New display title ('clear' to remove header.txt, Enter to go back): "
-            IFS= read -r new_t || return 11
+            __copyet_ui_prompt "New display title ('clear' to remove header.txt): "
+            if ! IFS= read -r new_t; then
+                __copyet_ui_was_interrupted && return 12
+                return 11
+            fi
             new_t="$(__copyet_mod_trim "$new_t")"
-            if [ -z "$new_t" ]; then
+            if [ -z "$new_t" ] || [ "$new_t" = "<" ]; then
                 continue
             fi
+            __copyet_ui_alt_leave
             if [ "${new_t,,}" = "clear" ] || [ "$new_t" = "-" ]; then
                 rm -f "${gdir}/${t_cat}/header.txt"
                 __copyet_ui_ok "Cleared custom title for '${t_cat}' (now uses default '${t_cat^^}')."
@@ -1866,23 +2027,29 @@ __copyet_manage_categories_interactive() {
         fi
 
         if [ "$act_choice" = "delete" ]; then
+            __copyet_manage_render_screen "Manage categories > Delete empty"
             pick_rc=0
             __copyet_manage_pick_writable_cat_from_list "Select empty category to delete" || pick_rc=$?
             [ "$pick_rc" -eq 10 ] && continue
-            [ "$pick_rc" -eq 11 ] && return 11
+            [ "$pick_rc" -eq 11 ] || [ "$pick_rc" -eq 12 ] && return "$pick_rc"
             [ "$pick_rc" -eq 0 ] || return "$pick_rc"
 
             local d_cat="$__COPYET_EM_PICKED_CAT"
             local d_path="${gdir}/${d_cat}"
             __copyet_registry_scan_root "$d_path" >/dev/null 2>&1 || true
             if [ "${#__COPYET_SCAN_IDS[@]}" -gt 0 ]; then
+                __copyet_ui_alt_leave
                 __copyet_ui_err "Category '${d_cat}' still contains ${#__COPYET_SCAN_IDS[@]} module(s). Delete or move them first."
                 return 1
             fi
             printf '\n'
             if ! __copyet_ui_confirm "Delete empty category '${d_cat}' (${d_path})?" "n"; then
+                if __copyet_ui_was_interrupted; then
+                    return 12
+                fi
                 continue
             fi
+            __copyet_ui_alt_leave
             rm -f "${d_path}/header.txt" 2>/dev/null || true
             if ! rmdir "$d_path" 2>/dev/null; then
                 __copyet_ui_err "Could not remove '${d_path}' (directory is not empty)."
@@ -1943,138 +2110,241 @@ __copyet_cmd_manage() {
     if [ "$run_interactive" -eq 1 ]; then
         local menu_sel="" m1="" scope_rc=0 cat_rc=0 mcat_rc=0
         local scope_prompted=0 cat_prompted=0
+        local can_global_scope=0
 
-        __copyet_ui_box "pyet manage" \
-            "Edit dependencies/PATH/env/flags, set defaults," \
-            "rename, or delete copyet modules."
+        # Validate explicit --global [cat] upfront before entering Alt-screen
+        if [ "$pre_global" -eq 1 ]; then
+            __copyet_registry_pick_scope_only 0 "$pre_global" "$pre_cat" || return $?
+            is_global="$__COPYET_PICKED_IS_GLOBAL"
+            global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+        else
+            if __copyet_registry_find_writable_global_cats && [ "${#__COPYET_WRITABLE_GLOBAL_CATS[@]}" -gt 0 ]; then
+                can_global_scope=1
+            fi
+        fi
 
+        __COPYET_EM_FIRST_DRAW=1
+        __COPYET_EM_UI_SCOPE_SET=0
+        __COPYET_EM_UI_GLOBAL="$is_global"
+        __COPYET_EM_UI_CAT="$global_cat"
+        __COPYET_EM_UI_CRUMB_BASE="pyet manage"
+
+        __copyet_ui_alt_enter
+
+        local mg_exit_rc=0 mg_exit_msg=""
         while true; do
             is_global="$pre_global"
             global_cat="$pre_cat"
-            scope_rc=0
-            __copyet_registry_pick_scope_only 0 "$is_global" "$global_cat" || scope_rc=$?
-            [ "$scope_rc" -eq 10 ] || [ "$scope_rc" -eq 11 ] && return 0
-            [ "$scope_rc" -eq 0 ] || return "$scope_rc"
-            is_global="$__COPYET_PICKED_IS_GLOBAL"
-            global_cat="$__COPYET_PICKED_GLOBAL_CAT"
-            scope_prompted="${__COPYET_SCOPE_PROMPTED:-0}"
+            scope_prompted=0
 
-            local back_to_scope=0
+            if [ "$can_global_scope" -eq 1 ]; then
+                __COPYET_EM_UI_SCOPE_SET=0
+                __COPYET_EM_UI_GLOBAL=0
+                __COPYET_EM_UI_CAT=""
+                __copyet_manage_render_screen ""
+                scope_rc=0
+                __copyet_registry_pick_scope_only 0 0 "" || scope_rc=$?
+                if [ "$scope_rc" -eq 10 ] || [ "$scope_rc" -eq 11 ]; then
+                    mg_exit_msg="Exited."
+                    break
+                elif [ "$scope_rc" -eq 12 ]; then
+                    mg_exit_msg="Cancelled."
+                    break
+                elif [ "$scope_rc" -ne 0 ]; then
+                    mg_exit_rc="$scope_rc"
+                    break
+                fi
+                is_global="$__COPYET_PICKED_IS_GLOBAL"
+                global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+                scope_prompted=1
+            fi
+
+            __COPYET_EM_UI_SCOPE_SET=1
+            __COPYET_EM_UI_GLOBAL="$is_global"
+            __COPYET_EM_UI_CAT="$global_cat"
+
+            local back_to_scope=0 mg_done=0
             while true; do
                 cat_prompted=0
                 if [ "$is_global" -eq 1 ] && [ -z "$pre_cat" ]; then
                     cat_prompted=1
+                    __COPYET_EM_UI_CAT=""
                     local cat_back_lbl="Exit"
                     [ "$scope_prompted" -eq 1 ] && cat_back_lbl="Back"
                     cat_rc=0
-                    __copyet_registry_pick_global_cat_interactive "manage" "$cat_back_lbl" || cat_rc=$?
+                    __copyet_registry_pick_global_cat_interactive "manage" "$cat_back_lbl" "__copyet_manage_cat_redraw_cb" || cat_rc=$?
                     if [ "$cat_rc" -eq 11 ]; then
-                        return 0
+                        mg_exit_msg="Exited."
+                        mg_done=1
+                        break
+                    elif [ "$cat_rc" -eq 12 ]; then
+                        mg_exit_msg="Cancelled."
+                        mg_done=1
+                        break
                     elif [ "$cat_rc" -eq 10 ]; then
                         if [ "$scope_prompted" -eq 1 ]; then
                             back_to_scope=1
                             break
                         fi
-                        return 0
+                        mg_exit_msg="Exited."
+                        mg_done=1
+                        break
                     elif [ "$cat_rc" -eq 20 ]; then
                         mcat_rc=0
                         __copyet_manage_categories_interactive || mcat_rc=$?
                         [ "$mcat_rc" -eq 10 ] && continue
-                        [ "$mcat_rc" -eq 11 ] && return 0
-                        return "$mcat_rc"
+                        if [ "$mcat_rc" -eq 11 ] || [ "$mcat_rc" -eq 12 ]; then
+                            mg_exit_msg="Cancelled."
+                            mg_done=1
+                            break
+                        fi
+                        mg_exit_rc="$mcat_rc"
+                        mg_done=1
+                        break
                     elif [ "$cat_rc" -ne 0 ]; then
-                        return "$cat_rc"
+                        mg_exit_rc="$cat_rc"
+                        mg_done=1
+                        break
                     fi
                     global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+                    __COPYET_EM_UI_CAT="$global_cat"
                 fi
 
-                __copyet_manage_resolve_scope "$is_global" "$global_cat" || return 1
+                if ! __copyet_manage_resolve_scope "$is_global" "$global_cat"; then
+                    mg_exit_rc=1
+                    mg_done=1
+                    break
+                fi
 
-                local act_back_lbl="exit         Exit manage menu"
                 local act_is_back=0
                 if [ "$cat_prompted" -eq 1 ] || [ "$scope_prompted" -eq 1 ]; then
-                    act_back_lbl="back         Back to previous menu"
                     act_is_back=1
                 fi
 
                 local back_to_cat=0
                 while true; do
+                    __copyet_manage_render_screen ""
                     printf '\n'
-                    if [ "$is_global" -eq 1 ]; then
-                        __copyet_ui_info "Scope: Global (${global_cat})"
-                        printf '\n'
-                    fi
-
                     __copyet_ui_info "Select action:"
                     __copyet_ui_info "(1) edit         Edit deps, PATH, env vars, flags, tags, or \$EDITOR"
                     __copyet_ui_info "(2) set-default  Switch default version for a module family"
                     __copyet_ui_info "(3) rename       Rename/promote a module (and optionally its target)"
                     __copyet_ui_info "(4) delete       Delete a module (and optionally its target)"
-                    __copyet_ui_info "(0) ${act_back_lbl}"
+                    if [ "$act_is_back" -eq 1 ]; then
+                        __copyet_ui_nav_line "sub"
+                    else
+                        __copyet_ui_nav_line "top"
+                    fi
 
                     local pick_rc=0 chosen_act=""
+                    local act_p="Select action [0-4]: "
+                    [ "$act_is_back" -eq 1 ] && act_p="Select action [1-4]: "
                     while true; do
                         printf '\n'
-                        __copyet_ui_prompt "Select action [0-4]: "
-                        IFS= read -r menu_sel || { __copyet_ui_info "Exited."; return 0; }
+                        __copyet_ui_prompt "$act_p"
+                        if ! IFS= read -r menu_sel; then
+                            if __copyet_ui_was_interrupted; then
+                                mg_exit_msg="Cancelled."
+                            else
+                                mg_exit_msg="Exited."
+                            fi
+                            mg_done=1
+                            break
+                        fi
                         menu_sel="$(__copyet_mod_trim "$menu_sel")"
                         case "${menu_sel,,}" in
-                            0|back|exit|quit|"")
+                            "<"|back)
                                 if [ "$act_is_back" -eq 1 ]; then
                                     back_to_cat=1
                                     break
                                 fi
-                                __copyet_ui_info "Exited."
-                                return 0
+                                __copyet_ui_err "Already at top level: enter 1-4, or 0 to exit."
+                                ;;
+                            0|exit|quit|q|"")
+                                if [ "$act_is_back" -eq 1 ] && [ "$menu_sel" != "q" ]; then
+                                    back_to_cat=1
+                                    break
+                                fi
+                                mg_exit_msg="Exited."
+                                mg_done=1
+                                break
                                 ;;
                             1|edit)        chosen_act="edit"; break ;;
                             2|set-default) chosen_act="set-default"; break ;;
                             3|rename)      chosen_act="rename"; break ;;
                             4|delete)      chosen_act="delete"; break ;;
                             *)
-                                __copyet_ui_err "Invalid choice '${menu_sel}': enter 1-4, or 0."
+                                __copyet_ui_err "Invalid choice '${menu_sel}': enter 1-4."
                                 ;;
                         esac
                     done
 
-                    if [ "$back_to_cat" -eq 1 ]; then
-                        break
-                    fi
+                    [ "$mg_done" -eq 1 ] && break
+                    [ "$back_to_cat" -eq 1 ] && break
 
-                    local only_ver=0
-                    [ "$chosen_act" = "set-default" ] && only_ver=1
-                    pick_rc=0
-                    __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" "$only_ver" "$is_global" "Back" || pick_rc=$?
-                    if [ "$pick_rc" -eq 10 ]; then
-                        continue
-                    elif [ "$pick_rc" -eq 11 ]; then
-                        return 0
-                    elif [ "$pick_rc" -ne 0 ]; then
-                        return "$pick_rc"
-                    fi
+                    while true; do
+                        __copyet_manage_render_screen "$chosen_act"
+                        local only_ver=0
+                        [ "$chosen_act" = "set-default" ] && only_ver=1
+                        pick_rc=0
+                        __copyet_manage_pick_module_interactive "$__COPYET_EM_ROOT" "$only_ver" "$is_global" "Back" || pick_rc=$?
+                        if [ "$pick_rc" -eq 10 ]; then
+                            break
+                        elif [ "$pick_rc" -eq 11 ] || [ "$pick_rc" -eq 12 ]; then
+                            mg_exit_msg="Cancelled."
+                            mg_done=1
+                            break
+                        elif [ "$pick_rc" -ne 0 ]; then
+                            mg_exit_rc="$pick_rc"
+                            mg_done=1
+                            break
+                        fi
 
-                    m1="$__COPYET_EM_PICKED_MOD"
-                    case "$chosen_act" in
-                        edit)
-                            __copyet_manage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" ""
-                            return $?
-                            ;;
-                        set-default)
-                            printf '\n'
-                            __copyet_manage_set_default "$__COPYET_EM_ROOT" "$m1"
-                            return $?
-                            ;;
-                        rename)
-                            __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$m1"
-                            return $?
-                            ;;
-                        delete)
-                            __copyet_manage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0
-                            return $?
-                            ;;
-                    esac
+                        m1="$__COPYET_EM_PICKED_MOD"
+                        local sub_rc=0
+                        case "$chosen_act" in
+                            edit)
+                                __copyet_manage_edit "$__COPYET_EM_ROOT" "$m1" 0 0 0 "" 0 "" "" "" || sub_rc=$?
+                                mg_exit_rc="$sub_rc"
+                                mg_done=1
+                                break
+                                ;;
+                            set-default)
+                                __copyet_ui_alt_leave
+                                printf '\n'
+                                __copyet_manage_set_default "$__COPYET_EM_ROOT" "$m1" || sub_rc=$?
+                                mg_exit_rc="$sub_rc"
+                                mg_done=1
+                                break
+                                ;;
+                            rename)
+                                __copyet_manage_render_screen "rename > ${m1}" "Module: ${m1}"
+                                __copyet_manage_rename_interactive "$__COPYET_EM_ROOT" "$m1" || sub_rc=$?
+                                [ "$sub_rc" -eq 10 ] && continue
+                                if [ "$sub_rc" -eq 12 ]; then
+                                    mg_exit_msg="Cancelled."
+                                    mg_done=1
+                                    break
+                                fi
+                                mg_exit_rc="$sub_rc"
+                                mg_done=1
+                                break
+                                ;;
+                            delete)
+                                __copyet_manage_render_screen "delete > ${m1}" "Module: ${m1}"
+                                __copyet_manage_delete "$__COPYET_EM_ROOT" "$m1" 0 0 0 || sub_rc=$?
+                                [ "$sub_rc" -eq 10 ] && continue
+                                mg_exit_rc="$sub_rc"
+                                mg_done=1
+                                break
+                                ;;
+                        esac
+                    done
+
+                    [ "$mg_done" -eq 1 ] && break
                 done
 
+                [ "$mg_done" -eq 1 ] && break
                 if [ "$back_to_cat" -eq 1 ]; then
                     if [ "$cat_prompted" -eq 1 ]; then
                         continue
@@ -2083,12 +2353,24 @@ __copyet_cmd_manage() {
                         break
                     fi
                 fi
-                return 0
+                mg_done=1
+                break
             done
 
+            [ "$mg_done" -eq 1 ] && break
             [ "$back_to_scope" -eq 1 ] && continue
-            return 0
+            break
         done
+
+        __copyet_ui_alt_leave
+        __copyet_manage_cleanup_ui_vars
+        if __copyet_ui_was_interrupted; then
+            __copyet_ui_clear_interrupted
+            __copyet_ui_info "Cancelled."
+            return 0
+        fi
+        [ -n "$mg_exit_msg" ] && __copyet_ui_info "$mg_exit_msg"
+        return "$mg_exit_rc"
     fi
 
     case "$1" in

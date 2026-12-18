@@ -338,7 +338,8 @@ EOF
             printf '1\n\n2\n1\n0\n3\n1\n/opt/mytools/bin\n\n0\n4\n1\nNEW_K1=val1\nNEW_K2=val2\n\n0\n1\n' | pyet --no-color manage
         " 2>&1)"
     assert_contains "$menu_out" "| pyet manage ---" "manage displays bordered splash card"
-    assert_contains "$menu_out" "(0) exit" "manage top-level menu shows (0) exit"
+    assert_contains "$menu_out" "| Path: pyet manage > User" "manage displays breadcrumb path"
+    assert_contains "$menu_out" "(0) Exit" "manage top-level menu shows (0) Exit"
     assert_contains "$menu_out" "myml/v1" "manage picker lists user modules"
 
     local m_exit_out="" m_exit_rc=0
@@ -638,6 +639,7 @@ EOF
         source '$REPO_ROOT/init/profile.sh'
         printf 'm\n2\n2\nDeep Learning & AI\n' | pyet --no-color manage --global
     " 2>&1)"
+    assert_contains "$gm_title" "Updated title for 'ai-ml'" "manage categories prints title update confirmation"
     assert_eq "$(cat "$gmods/ai-ml/header.txt")" "Deep Learning & AI" "manage categories updated header.txt title"
 
     local gm_nonempty="" gm_ne_rc=0
@@ -662,25 +664,27 @@ EOF
         fail "manage categories failed deleting empty category: $gm_del"
     fi
 
-    # Back navigation in manage: Scope(2) -> (m) -> (1) Rename -> (0) Back -> (2) Edit title -> (0) Back -> (0) Back (to cat picker) -> (2) ai-ml -> (2) set-default -> (0) Back (to action menu) -> (0) Back (to cat picker) -> (0) Back (to scope) -> (0) Exit
+    # Back navigation in manage using `<`: Scope(2) -> (m) -> (1) Rename -> < -> (2) Edit title -> < -> < (to cat picker) -> (2) ai-ml -> (2) set-default -> < (to action menu) -> < (to cat picker) -> < (to scope) -> (0) Exit
     local gm_back="" gm_back_rc=0
     set +e
     gm_back="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        printf '2\nm\n1\n0\n2\n0\n0\n2\n2\n0\n0\n0\n0\n' | pyet --no-color manage
+        printf '2\nm\n1\n<\n2\n<\n<\n2\n2\n<\n<\n<\n0\n' | pyet --no-color manage
     " 2>&1)"
     gm_back_rc=$?
     set -e
-    assert_eq "$gm_back_rc" "0" "multi-level Back navigation across manage and Manage categories exits 0 cleanly"
-    assert_contains "$gm_back" "(0) Back" "manage sub-menus label (0) Back"
+    assert_eq "$gm_back_rc" "0" "multi-level < Back navigation across manage and Manage categories exits 0 cleanly"
+    assert_contains "$gm_back" "(<) Back   (Ctrl-C) Cancel" "manage sub-menus display unified (<) Back   (Ctrl-C) Cancel footer"
+    assert_contains "$gm_back" "| Path: pyet manage > Global > Manage categories" "manage displays nested category management breadcrumb"
     assert_contains "$gm_back" "Exited." "backing all the way up to Scope and pressing 0 prints Exited"
 
     # Back out of Rename -> immediately pick Edit title and save
     local gm_back_edit=""
     gm_back_edit="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
         source '$REPO_ROOT/init/profile.sh'
-        printf 'm\n1\n0\n2\n2\nAI Back-Nav Title\n' | pyet --no-color manage --global
+        printf 'm\n1\n<\n2\n2\nAI Back-Nav Title\n' | pyet --no-color manage --global
     " 2>&1)"
+    assert_contains "$gm_back_edit" "Updated title for 'ai-ml'" "backing out of Rename with < allows immediate Edit title"
     assert_eq "$(cat "$gmods/ai-ml/header.txt")" "AI Back-Nav Title" "backing out of Rename returns to Manage Global Categories for Edit title"
 
     # Read-only global dir hides scope prompt in bare `pyet manage`

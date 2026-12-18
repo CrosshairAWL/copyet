@@ -312,7 +312,7 @@ __copyet_registry_scan_root() {
                 __COPYET_SCAN_WARNINGS+=("Dangling or invalid default symlink: ${entry}/default")
             fi
 
-            local vers=()
+            local vers=() num_vers=() other_vers=() sorted_v=""
             while IFS= read -r ver_file; do
                 [ -n "$ver_file" ] || continue
                 [ -f "$ver_file" ] && [ -r "$ver_file" ] || continue
@@ -320,8 +320,23 @@ __copyet_registry_scan_root() {
                 [ "$ver_base" = "default" ] && continue
                 ver="${ver_base%.copyet}"
                 __copyet_mod_validate_segment "$ver" 1 || continue
-                vers+=("$ver")
-            done < <(find "$entry" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -name '*.copyet' 2>/dev/null | LC_ALL=C sort -V)
+                if [[ "$ver" =~ ^[0-9] ]]; then
+                    num_vers+=("$ver")
+                else
+                    other_vers+=("$ver")
+                fi
+            done < <(find "$entry" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -name '*.copyet' 2>/dev/null)
+
+            if [ "${#num_vers[@]}" -gt 0 ]; then
+                while IFS= read -r sorted_v; do
+                    [ -n "$sorted_v" ] && vers+=("$sorted_v")
+                done < <(printf '%s\n' "${num_vers[@]}" | LC_ALL=C sort -V -r)
+            fi
+            if [ "${#other_vers[@]}" -gt 0 ]; then
+                while IFS= read -r sorted_v; do
+                    [ -n "$sorted_v" ] && vers+=("$sorted_v")
+                done < <(printf '%s\n' "${other_vers[@]}" | LC_ALL=C sort -V -r)
+            fi
 
             if [ "${#vers[@]}" -gt 0 ]; then
                 for ver in "${vers[@]}"; do
@@ -642,19 +657,23 @@ __copyet_registry_pick_scope_only() {
     __copyet_ui_info "Select module scope:"
     __copyet_ui_info "(1) User defined  (${disp_user})"
     __copyet_ui_info "(2) Global        (${__COPYET_WRITABLE_GLOBAL_DIR})"
-    __copyet_ui_info "(0) Exit"
+    __copyet_ui_nav_line "top"
 
     local scope_sel=""
     while true; do
         printf '\n'
         __copyet_ui_prompt "Select scope [0-2] (default 1): "
-        IFS= read -r scope_sel || { __copyet_ui_info "Exited."; return 11; }
+        if ! IFS= read -r scope_sel; then
+            if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
+                return 12
+            fi
+            return 11
+        fi
         scope_sel="$(__copyet_mod_trim "$scope_sel")"
         [ -n "$scope_sel" ] || scope_sel="1"
 
         case "$scope_sel" in
-            0|exit|quit)
-                __copyet_ui_info "Exited."
+            0|exit|quit|q)
                 return 10
                 ;;
             1|user|local)
@@ -677,16 +696,22 @@ __copyet_registry_pick_scope_only() {
 # Interactive global category picker with fixed action keys:
 #   mode="create" -> `(n) + Create new category`
 #   mode="manage" -> `(m) Manage categories (rename / edit title / delete empty)`
-# Usage: __copyet_registry_pick_global_cat_interactive <create|manage> [back_label]
+# Usage: __copyet_registry_pick_global_cat_interactive <create|manage> [back_label] [redraw_cb] [current_cat]
 # Populates __COPYET_PICKED_GLOBAL_CAT.
-# Returns 0 on category chosen, 10 on Back/Cancel, 11 on EOF, 20 on `(m)` Manage categories, 1 on error.
+# Returns 0 on category chosen, 10 on Back/Exit, 11 on EOF, 12 on Ctrl-C, 20 on `(m)` Manage categories, 1 on error.
 __copyet_registry_pick_global_cat_interactive() {
     local mode="${1:-create}"
     local back_label="${2:-Back}"
+    local redraw_cb="${3:-}"
+    local current_cat="${4:-}"
 
     __COPYET_PICKED_GLOBAL_CAT=""
 
     while true; do
+        if [ -n "$redraw_cb" ] && declare -F "$redraw_cb" >/dev/null 2>&1; then
+            "$redraw_cb"
+        fi
+
         if ! __copyet_registry_find_writable_global_cats; then
             __copyet_ui_err "No writable global modules directory found."
             return 1
@@ -718,6 +743,9 @@ __copyet_registry_pick_global_cat_interactive() {
                 if [ -n "${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}" ]; then
                     lbl="${lbl} — ${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}"
                 fi
+                if [ -n "$current_cat" ] && [ "${__COPYET_WRITABLE_GLOBAL_CATS[$idx]}" = "$current_cat" ]; then
+                    lbl="${lbl}  ${__COPYET_C_GREEN:-}(current)${__COPYET_C_RESET:-}"
+                fi
                 __copyet_ui_info "($((idx + 1))) ${lbl}"
             done
         fi
@@ -727,7 +755,11 @@ __copyet_registry_pick_global_cat_interactive() {
         if [ "$allow_manage" -eq 1 ]; then
             __copyet_ui_info "(m) Manage categories (rename / edit title / delete empty)"
         fi
-        __copyet_ui_info "(0) ${back_label}"
+        if [ "$back_label" = "Exit" ]; then
+            __copyet_ui_nav_line "top"
+        else
+            __copyet_ui_nav_line "sub"
+        fi
 
         local hint=""
         if [ "$cat_count" -eq 1 ]; then
@@ -741,20 +773,36 @@ __copyet_registry_pick_global_cat_interactive() {
         if [ "$allow_manage" -eq 1 ]; then
             [ -n "$hint" ] && hint="${hint}, m" || hint="m"
         fi
-        [ -n "$hint" ] && hint="${hint}, 0" || hint="0"
+        if [ "$back_label" = "Exit" ]; then
+            [ -n "$hint" ] && hint="${hint}, 0" || hint="0"
+        else
+            [ -n "$hint" ] && hint="${hint}, <" || hint="<"
+        fi
 
         local cat_sel="" redraw=0
+        local prompt_suffix=""
+        [ -n "$current_cat" ] && prompt_suffix=" (Enter to keep '${current_cat}')"
         while true; do
             printf '\n'
-            __copyet_ui_prompt "Select category [${hint}]: "
-            IFS= read -r cat_sel || { __copyet_ui_info "Cancelled."; return 11; }
+            __copyet_ui_prompt "Select category [${hint}]${prompt_suffix}: "
+            if ! IFS= read -r cat_sel; then
+                if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
+                    return 12
+                fi
+                return 11
+            fi
             cat_sel="$(__copyet_mod_trim "$cat_sel")"
 
+            if [ -z "$cat_sel" ]; then
+                if [ -n "$current_cat" ]; then
+                    __COPYET_PICKED_GLOBAL_CAT="$current_cat"
+                    return 0
+                fi
+                return 10
+            fi
+
             case "${cat_sel,,}" in
-                0|back|cancel|exit|quit|"")
-                    if [ "$back_label" = "Cancel" ] || [ "$back_label" = "Exit" ]; then
-                        __copyet_ui_info "Cancelled."
-                    fi
+                "<"|0|back|cancel|exit|quit)
                     return 10
                     ;;
                 n|new)
@@ -762,10 +810,17 @@ __copyet_registry_pick_global_cat_interactive() {
                         local new_cat="" new_title="" new_dir="" back_to_cats=0
                         while true; do
                             printf '\n'
-                            __copyet_ui_prompt "New category folder name (one word, e.g., ai-ml; Enter to go back): "
-                            IFS= read -r new_cat || { __copyet_ui_info "Cancelled."; return 11; }
+                            __copyet_ui_nav_line "sub" "(Enter to go back)"
+                            printf '\n'
+                            __copyet_ui_prompt "New category folder name (one word, e.g., ai-ml): "
+                            if ! IFS= read -r new_cat; then
+                                if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
+                                    return 12
+                                fi
+                                return 11
+                            fi
                             new_cat="$(__copyet_mod_trim "$new_cat")"
-                            if [ -z "$new_cat" ]; then
+                            if [ -z "$new_cat" ] || [ "$new_cat" = "<" ]; then
                                 back_to_cats=1
                                 break
                             fi
@@ -788,9 +843,14 @@ __copyet_registry_pick_global_cat_interactive() {
                             chmod a+rX "$new_dir" 2>/dev/null || true
                             printf '\n'
                             __copyet_ui_prompt "Optional section title for 'pyet list' (Enter to skip): "
-                            IFS= read -r new_title || new_title=""
+                            if ! IFS= read -r new_title; then
+                                if declare -F __copyet_ui_was_interrupted >/dev/null 2>&1 && __copyet_ui_was_interrupted; then
+                                    return 12
+                                fi
+                                new_title=""
+                            fi
                             new_title="$(__copyet_mod_trim "$new_title")"
-                            if [ -n "$new_title" ]; then
+                            if [ -n "$new_title" ] && [ "$new_title" != "<" ]; then
                                 printf '%s\n' "$new_title" > "${new_dir}/header.txt" 2>/dev/null || true
                                 chmod 644 "${new_dir}/header.txt" 2>/dev/null || true
                             fi
