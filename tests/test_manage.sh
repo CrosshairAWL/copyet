@@ -662,6 +662,27 @@ EOF
         fail "manage categories failed deleting empty category: $gm_del"
     fi
 
+    # Back navigation in manage: Scope(2) -> (m) -> (1) Rename -> (0) Back -> (2) Edit title -> (0) Back -> (0) Back (to cat picker) -> (2) ai-ml -> (2) set-default -> (0) Back (to action menu) -> (0) Back (to cat picker) -> (0) Back (to scope) -> (0) Exit
+    local gm_back="" gm_back_rc=0
+    set +e
+    gm_back="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf '2\nm\n1\n0\n2\n0\n0\n2\n2\n0\n0\n0\n0\n' | pyet --no-color manage
+    " 2>&1)"
+    gm_back_rc=$?
+    set -e
+    assert_eq "$gm_back_rc" "0" "multi-level Back navigation across manage and Manage categories exits 0 cleanly"
+    assert_contains "$gm_back" "(0) Back" "manage sub-menus label (0) Back"
+    assert_contains "$gm_back" "Exited." "backing all the way up to Scope and pressing 0 prints Exited"
+
+    # Back out of Rename -> immediately pick Edit title and save
+    local gm_back_edit=""
+    gm_back_edit="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$gmods" bash --noprofile --norc -c "
+        source '$REPO_ROOT/init/profile.sh'
+        printf 'm\n1\n0\n2\n2\nAI Back-Nav Title\n' | pyet --no-color manage --global
+    " 2>&1)"
+    assert_eq "$(cat "$gmods/ai-ml/header.txt")" "AI Back-Nav Title" "backing out of Rename returns to Manage Global Categories for Edit title"
+
     # Read-only global dir hides scope prompt in bare `pyet manage`
     chmod 555 "$gmods/core" "$gmods/ai-ml" "$gmods"
     local gm_ro=""

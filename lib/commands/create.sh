@@ -348,92 +348,117 @@ __copyet_cmd_create() {
         interactive=1
     fi
 
-    # --- Interactive Wizard (Scope -> Option A 2x2 Menu -> Target -> Category -> Module Name) ---
+    # --- Interactive Wizard (Scope <-> Option A 2x2 Menu <-> Python Type -> Target -> Category -> Name) ---
     if [ "$interactive" -eq 1 ]; then
         local action_sel="" domain="" py_kind="" scope_rc=0
+        local pre_global="$is_global" pre_cat="$global_cat" scope_prompted=0
         __copyet_ui_box "pyet create" \
             "Create a new Python/container env or adopt an" \
             "existing one into a declarative copyet module."
 
-        __copyet_registry_pick_scope_only 1 "$is_global" "$global_cat" || scope_rc=$?
-        [ "$scope_rc" -eq 10 ] && return 0
-        [ "$scope_rc" -eq 0 ] || return "$scope_rc"
-        is_global="$__COPYET_PICKED_IS_GLOBAL"
-        global_cat="$__COPYET_PICKED_GLOBAL_CAT"
-
-        printf '\n'
-        if [ "$is_global" -eq 1 ]; then
-            if [ -n "$global_cat" ]; then
-                __copyet_ui_info "Scope: Global (${global_cat})"
-            else
-                __copyet_ui_info "Scope: Global (category chosen after selecting env/image)"
-            fi
-            printf '\n'
-        fi
-
-        __copyet_ui_info "What would you like to do?"
-        __copyet_ui_info "(1) Create new Python environment (Conda / Mamba / Venv)"
-        __copyet_ui_info "(2) Pull new container image (Apptainer / Singularity)"
-        __copyet_ui_info "(3) Adopt existing Python environment into a module"
-        __copyet_ui_info "(4) Adopt existing container image into a module"
-        __copyet_ui_info "(0) Exit"
         while true; do
-            printf '\n'
-            __copyet_ui_prompt "Select [0-4]: "
-            IFS= read -r action_sel || { __copyet_ui_info "Exited."; return 0; }
-            action_sel="$(__copyet_mod_trim "$action_sel")"
-            case "$action_sel" in
-                0|exit|quit|"")
-                    __copyet_ui_info "Exited."
-                    return 0
-                    ;;
-                1)
-                    domain="python"
-                    mode="create"
+            is_global="$pre_global"
+            global_cat="$pre_cat"
+            scope_rc=0
+            __copyet_registry_pick_scope_only 1 "$is_global" "$global_cat" || scope_rc=$?
+            [ "$scope_rc" -eq 10 ] || [ "$scope_rc" -eq 11 ] && return 0
+            [ "$scope_rc" -eq 0 ] || return "$scope_rc"
+            is_global="$__COPYET_PICKED_IS_GLOBAL"
+            global_cat="$__COPYET_PICKED_GLOBAL_CAT"
+            scope_prompted="${__COPYET_SCOPE_PROMPTED:-0}"
+
+            local back_to_scope=0
+            while true; do
+                printf '\n'
+                if [ "$is_global" -eq 1 ]; then
+                    if [ -n "$global_cat" ]; then
+                        __copyet_ui_info "Scope: Global (${global_cat})"
+                    else
+                        __copyet_ui_info "Scope: Global (category chosen after selecting env/image)"
+                    fi
                     printf '\n'
-                    __copyet_ui_info "Select Python environment type:"
-                    __copyet_ui_info "(1) Conda / Mamba / Micromamba"
-                    __copyet_ui_info "(2) Python venv"
-                    __copyet_ui_info "(0) Cancel"
-                    while true; do
-                        printf '\n'
-                        __copyet_ui_prompt "Select [0-2]: "
-                        IFS= read -r py_kind || { __copyet_ui_info "Cancelled."; return 0; }
-                        py_kind="$(__copyet_mod_trim "$py_kind")"
-                        case "$py_kind" in
-                            0|cancel|exit|quit|"")
-                                __copyet_ui_info "Cancelled."
-                                return 0
-                                ;;
-                            1|conda|mamba) mod_type="conda"; break ;;
-                            2|venv)        mod_type="venv"; break ;;
-                            *)
-                                __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or 0 to cancel."
-                                ;;
-                        esac
-                    done
-                    break
-                    ;;
-                2)
-                    domain="container"
-                    mode="create"
-                    mod_type="apptainer"
-                    break
-                    ;;
-                3)
-                    domain="python"
-                    mode="adopt"
-                    break
-                    ;;
-                4)
-                    domain="container"
-                    mode="adopt"
-                    break
-                    ;;
-                *)
-                    __copyet_ui_err "Invalid choice '${action_sel}': enter 1-4, or 0 to exit."
-                    ;;
-            esac
+                fi
+
+                local act_zero_lbl="Exit"
+                [ "$scope_prompted" -eq 1 ] && act_zero_lbl="Back"
+
+                __copyet_ui_info "What would you like to do?"
+                __copyet_ui_info "(1) Create new Python environment (Conda / Mamba / Venv)"
+                __copyet_ui_info "(2) Pull new container image (Apptainer / Singularity)"
+                __copyet_ui_info "(3) Adopt existing Python environment into a module"
+                __copyet_ui_info "(4) Adopt existing container image into a module"
+                __copyet_ui_info "(0) ${act_zero_lbl}"
+
+                local back_to_action=0
+                while true; do
+                    printf '\n'
+                    __copyet_ui_prompt "Select [0-4]: "
+                    IFS= read -r action_sel || { __copyet_ui_info "Exited."; return 0; }
+                    action_sel="$(__copyet_mod_trim "$action_sel")"
+                    case "${action_sel,,}" in
+                        0|back|exit|quit|"")
+                            if [ "$scope_prompted" -eq 1 ]; then
+                                back_to_scope=1
+                                break
+                            fi
+                            __copyet_ui_info "Exited."
+                            return 0
+                            ;;
+                        1)
+                            domain="python"
+                            mode="create"
+                            printf '\n'
+                            __copyet_ui_info "Select Python environment type:"
+                            __copyet_ui_info "(1) Conda / Mamba / Micromamba"
+                            __copyet_ui_info "(2) Python venv"
+                            __copyet_ui_info "(0) Back"
+                            while true; do
+                                printf '\n'
+                                __copyet_ui_prompt "Select [0-2]: "
+                                IFS= read -r py_kind || return 0
+                                py_kind="$(__copyet_mod_trim "$py_kind")"
+                                case "${py_kind,,}" in
+                                    0|back|cancel|exit|quit|"")
+                                        back_to_action=1
+                                        break
+                                        ;;
+                                    1|conda|mamba) mod_type="conda"; break ;;
+                                    2|venv)        mod_type="venv"; break ;;
+                                    *)
+                                        __copyet_ui_err "Invalid choice '${py_kind}': enter 1, 2, or 0 to go back."
+                                        ;;
+                                esac
+                            done
+                            break
+                            ;;
+                        2)
+                            domain="container"
+                            mode="create"
+                            mod_type="apptainer"
+                            break
+                            ;;
+                        3)
+                            domain="python"
+                            mode="adopt"
+                            break
+                            ;;
+                        4)
+                            domain="container"
+                            mode="adopt"
+                            break
+                            ;;
+                        *)
+                            __copyet_ui_err "Invalid choice '${action_sel}': enter 1-4, or 0."
+                            ;;
+                    esac
+                done
+
+                [ "$back_to_action" -eq 1 ] && continue
+                break
+            done
+
+            [ "$back_to_scope" -eq 1 ] && continue
+            break
         done
 
         if [ "$mode" = "adopt" ]; then
@@ -708,8 +733,8 @@ __copyet_cmd_create() {
         # For Global scope without pre-selected category, choose section/category now (right before naming)
         if [ "$is_global" -eq 1 ] && [ -z "$global_cat" ]; then
             local cat_rc=0
-            __copyet_registry_pick_global_cat_interactive "create" || cat_rc=$?
-            [ "$cat_rc" -eq 10 ] && return 0
+            __copyet_registry_pick_global_cat_interactive "create" "Cancel" || cat_rc=$?
+            [ "$cat_rc" -eq 10 ] || [ "$cat_rc" -eq 11 ] && return 0
             [ "$cat_rc" -eq 0 ] || return "$cat_rc"
             global_cat="$__COPYET_PICKED_GLOBAL_CAT"
         fi

@@ -20,6 +20,7 @@ Streamlined Option A 2x2 interactive wizard in `pyet create` and automatic POSIX
 - **Streamlined `pyet create` Wizard & Interactive Re-Prompts**:
   - Flattened top-level `pyet create` menu into 4 clear actions: `(1) Create new Python environment`, `(2) Pull new container image`, `(3) Adopt existing Python environment`, and `(4) Adopt existing container image` (with `(1)` prompting Conda vs. Venv).
   - Replaced raw regex validation errors with specific human-readable reasons (e.g., `no spaces allowed`) and added interactive re-prompt loops on invalid input instead of exiting back to the shell.
+  - Added hierarchical `(0) Back` navigation across sub-menus in `pyet manage`, `Manage Global Categories`, and `pyet create` (while keeping `(0) Exit` on top-level menus and clean exit on `EOF`).
   - Highlighted single-letter menu keys (`(n)`, `(m)`) in bold-cyan (`lib/core/ui.sh`).
 
 ### Fixed

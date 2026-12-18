@@ -606,6 +606,21 @@ EOF
         fail "selecting Python env from entered directory did not write module"
     fi
 
+    # Back navigation in pyet create: Option A (1) Python type -> (0) Back -> Option A (3) Adopt -> (n) empty Enter goes back to category picker
+    local back_create_out=""
+    back_create_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_MODULES_DIR="$shared_glob_mods" PATH="${MOCK_BIN}:/usr/bin:/bin" \
+        bash --noprofile --norc -c "
+            source '$LMOD_MOCK'
+            source '$REPO_ROOT/init/profile.sh'
+            printf '2\n1\n0\n4\n%s\ny\nn\n\n1\nbacknav/1.0\ntest\nBack nav test\nn\n' '${shared_sifs}/beta.sif' | pyet --no-color create
+        " 2>&1)"
+    assert_contains "$back_create_out" "(0) Back" "sub-menus display (0) Back"
+    if [ -f "${shared_glob_mods}/core/backnav/1.0.copyet" ]; then
+        pass "create Back navigation returned from Python type & new-category prompts and completed adoption"
+    else
+        fail "create Back navigation failed: $back_create_out"
+    fi
+
     # Empty folder gives clear domain-specific error (Option A (4))
     local empty_dir="$TMP_ROOT/empty_sif_dir"
     mkdir -p "$empty_dir"

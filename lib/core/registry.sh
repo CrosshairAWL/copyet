@@ -554,8 +554,8 @@ __copyet_registry_find_writable_global_cats() {
 
 # Interactive scope picker (User defined vs. Global) shared by `pyet create` & `pyet manage`.
 # Usage: __copyet_registry_pick_scope_only <allow_new_cat:0|1> <pre_global:0|1> [pre_cat]
-# Populates __COPYET_PICKED_IS_GLOBAL (0|1) and __COPYET_PICKED_GLOBAL_CAT.
-# Returns 0 on selection, 10 on Exit/Cancel, 1 on error.
+# Populates __COPYET_PICKED_IS_GLOBAL (0|1), __COPYET_PICKED_GLOBAL_CAT, and __COPYET_SCOPE_PROMPTED (0|1).
+# Returns 0 on selection, 10 on Exit, 11 on EOF, 1 on error.
 __copyet_registry_pick_scope_only() {
     local allow_new_cat="${1:-0}"
     local pre_global="${2:-0}"
@@ -565,6 +565,7 @@ __copyet_registry_pick_scope_only() {
 
     __COPYET_PICKED_IS_GLOBAL=0
     __COPYET_PICKED_GLOBAL_CAT=""
+    __COPYET_SCOPE_PROMPTED=0
 
     # Explicit `--global <cat>`: validate immediately without prompting
     if [ "$pre_global" -eq 1 ] && [ -n "$pre_cat" ]; then
@@ -629,6 +630,8 @@ __copyet_registry_pick_scope_only() {
         return 0
     fi
 
+    __COPYET_SCOPE_PROMPTED=1
+
     local disp_user="$user_dir"
     if [ -n "${HOME:-}" ] && [[ "$disp_user" == "${HOME}/"* ]]; then
         local tilde='~'
@@ -645,7 +648,7 @@ __copyet_registry_pick_scope_only() {
     while true; do
         printf '\n'
         __copyet_ui_prompt "Select scope [0-2] (default 1): "
-        IFS= read -r scope_sel || { __copyet_ui_info "Exited."; return 10; }
+        IFS= read -r scope_sel || { __copyet_ui_info "Exited."; return 11; }
         scope_sel="$(__copyet_mod_trim "$scope_sel")"
         [ -n "$scope_sel" ] || scope_sel="1"
 
@@ -674,133 +677,145 @@ __copyet_registry_pick_scope_only() {
 # Interactive global category picker with fixed action keys:
 #   mode="create" -> `(n) + Create new category`
 #   mode="manage" -> `(m) Manage categories (rename / edit title / delete empty)`
+# Usage: __copyet_registry_pick_global_cat_interactive <create|manage> [back_label]
 # Populates __COPYET_PICKED_GLOBAL_CAT.
-# Returns 0 on category chosen, 10 on Cancel/EOF, 20 on `(m)` Manage categories, 1 on error.
+# Returns 0 on category chosen, 10 on Back/Cancel, 11 on EOF, 20 on `(m)` Manage categories, 1 on error.
 __copyet_registry_pick_global_cat_interactive() {
     local mode="${1:-create}"
+    local back_label="${2:-Back}"
 
     __COPYET_PICKED_GLOBAL_CAT=""
-    if ! __copyet_registry_find_writable_global_cats; then
-        __copyet_ui_err "No writable global modules directory found."
-        return 1
-    fi
 
-    local cat_count="${#__COPYET_WRITABLE_GLOBAL_CATS[@]}"
-    local allow_new=0 allow_manage=0
-    if [ "$mode" = "create" ] && [ "$__COPYET_WRITABLE_GLOBAL_PARENT" -eq 1 ]; then
-        allow_new=1
-    elif [ "$mode" = "manage" ] && { [ "$__COPYET_WRITABLE_GLOBAL_PARENT" -eq 1 ] || [ "$cat_count" -gt 0 ]; }; then
-        allow_manage=1
-    fi
-
-    if [ "$cat_count" -eq 0 ] && [ "$allow_new" -eq 0 ] && [ "$allow_manage" -eq 0 ]; then
-        __copyet_ui_err "No writable global categories found under: ${__COPYET_WRITABLE_GLOBAL_DIR}"
-        return 1
-    fi
-
-    local idx=0 lbl=""
-    printf '\n'
-    if [ "$mode" = "create" ]; then
-        __copyet_ui_info "Select global section/category (groups modules in 'pyet list'; not part of the 'pyet load <name>' command):"
-    else
-        __copyet_ui_info "Select global section/category (${__COPYET_WRITABLE_GLOBAL_DIR}):"
-    fi
-    if [ "$cat_count" -gt 0 ]; then
-        for idx in "${!__COPYET_WRITABLE_GLOBAL_CATS[@]}"; do
-            lbl="${__COPYET_WRITABLE_GLOBAL_CATS[$idx]}"
-            if [ -n "${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}" ]; then
-                lbl="${lbl} — ${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}"
-            fi
-            __copyet_ui_info "($((idx + 1))) ${lbl}"
-        done
-    fi
-    if [ "$allow_new" -eq 1 ]; then
-        __copyet_ui_info "(n) + Create new category"
-    fi
-    if [ "$allow_manage" -eq 1 ]; then
-        __copyet_ui_info "(m) Manage categories (rename / edit title / delete empty)"
-    fi
-    __copyet_ui_info "(0) Cancel"
-
-    local hint=""
-    if [ "$cat_count" -eq 1 ]; then
-        hint="1"
-    elif [ "$cat_count" -gt 1 ]; then
-        hint="1-${cat_count}"
-    fi
-    if [ "$allow_new" -eq 1 ]; then
-        [ -n "$hint" ] && hint="${hint}, n" || hint="n"
-    fi
-    if [ "$allow_manage" -eq 1 ]; then
-        [ -n "$hint" ] && hint="${hint}, m" || hint="m"
-    fi
-    [ -n "$hint" ] && hint="${hint}, 0" || hint="0"
-
-    local cat_sel=""
     while true; do
-        printf '\n'
-        __copyet_ui_prompt "Select category [${hint}]: "
-        IFS= read -r cat_sel || { __copyet_ui_info "Cancelled."; return 10; }
-        cat_sel="$(__copyet_mod_trim "$cat_sel")"
+        if ! __copyet_registry_find_writable_global_cats; then
+            __copyet_ui_err "No writable global modules directory found."
+            return 1
+        fi
 
-        case "${cat_sel,,}" in
-            0|cancel|exit|quit|"")
-                __copyet_ui_info "Cancelled."
-                return 10
-                ;;
-            n|new)
-                if [ "$allow_new" -eq 1 ]; then
-                    local new_cat="" new_title="" new_dir=""
-                    while true; do
-                        printf '\n'
-                        __copyet_ui_prompt "New category folder name (one word, e.g., ai-ml; Enter to cancel): "
-                        IFS= read -r new_cat || { __copyet_ui_info "Cancelled."; return 10; }
-                        new_cat="$(__copyet_mod_trim "$new_cat")"
-                        if [ -z "$new_cat" ]; then
-                            __copyet_ui_info "Cancelled."
-                            return 10
-                        fi
-                        if ! __copyet_mod_validate_segment "$new_cat" 0; then
-                            __copyet_ui_err "Invalid category name '${new_cat}': $(__copyet_mod_invalid_reason "$new_cat" "category")."
-                            continue
-                        fi
-                        break
-                    done
-                    new_dir="${__COPYET_WRITABLE_GLOBAL_DIR}/${new_cat}"
-                    if [ ! -d "$new_dir" ]; then
-                        if ! mkdir -p "$new_dir" 2>/dev/null; then
-                            __copyet_ui_err "Failed to create category directory: ${new_dir}"
-                            return 1
-                        fi
-                        chmod a+rX "$new_dir" 2>/dev/null || true
-                        printf '\n'
-                        __copyet_ui_prompt "Optional section title for 'pyet list' (Enter to skip): "
-                        IFS= read -r new_title || new_title=""
-                        new_title="$(__copyet_mod_trim "$new_title")"
-                        if [ -n "$new_title" ]; then
-                            printf '%s\n' "$new_title" > "${new_dir}/header.txt" 2>/dev/null || true
-                            chmod 644 "${new_dir}/header.txt" 2>/dev/null || true
-                        fi
-                        __copyet_ui_ok "Created global category: ${new_dir}"
+        local cat_count="${#__COPYET_WRITABLE_GLOBAL_CATS[@]}"
+        local allow_new=0 allow_manage=0
+        if [ "$mode" = "create" ] && [ "$__COPYET_WRITABLE_GLOBAL_PARENT" -eq 1 ]; then
+            allow_new=1
+        elif [ "$mode" = "manage" ] && { [ "$__COPYET_WRITABLE_GLOBAL_PARENT" -eq 1 ] || [ "$cat_count" -gt 0 ]; }; then
+            allow_manage=1
+        fi
+
+        if [ "$cat_count" -eq 0 ] && [ "$allow_new" -eq 0 ] && [ "$allow_manage" -eq 0 ]; then
+            __copyet_ui_err "No writable global categories found under: ${__COPYET_WRITABLE_GLOBAL_DIR}"
+            return 1
+        fi
+
+        local idx=0 lbl=""
+        printf '\n'
+        if [ "$mode" = "create" ]; then
+            __copyet_ui_info "Select global section/category (groups modules in 'pyet list'; not part of the 'pyet load <name>' command):"
+        else
+            __copyet_ui_info "Select global section/category (${__COPYET_WRITABLE_GLOBAL_DIR}):"
+        fi
+        if [ "$cat_count" -gt 0 ]; then
+            for idx in "${!__COPYET_WRITABLE_GLOBAL_CATS[@]}"; do
+                lbl="${__COPYET_WRITABLE_GLOBAL_CATS[$idx]}"
+                if [ -n "${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}" ]; then
+                    lbl="${lbl} — ${__COPYET_WRITABLE_GLOBAL_TITLES[$idx]}"
+                fi
+                __copyet_ui_info "($((idx + 1))) ${lbl}"
+            done
+        fi
+        if [ "$allow_new" -eq 1 ]; then
+            __copyet_ui_info "(n) + Create new category"
+        fi
+        if [ "$allow_manage" -eq 1 ]; then
+            __copyet_ui_info "(m) Manage categories (rename / edit title / delete empty)"
+        fi
+        __copyet_ui_info "(0) ${back_label}"
+
+        local hint=""
+        if [ "$cat_count" -eq 1 ]; then
+            hint="1"
+        elif [ "$cat_count" -gt 1 ]; then
+            hint="1-${cat_count}"
+        fi
+        if [ "$allow_new" -eq 1 ]; then
+            [ -n "$hint" ] && hint="${hint}, n" || hint="n"
+        fi
+        if [ "$allow_manage" -eq 1 ]; then
+            [ -n "$hint" ] && hint="${hint}, m" || hint="m"
+        fi
+        [ -n "$hint" ] && hint="${hint}, 0" || hint="0"
+
+        local cat_sel="" redraw=0
+        while true; do
+            printf '\n'
+            __copyet_ui_prompt "Select category [${hint}]: "
+            IFS= read -r cat_sel || { __copyet_ui_info "Cancelled."; return 11; }
+            cat_sel="$(__copyet_mod_trim "$cat_sel")"
+
+            case "${cat_sel,,}" in
+                0|back|cancel|exit|quit|"")
+                    if [ "$back_label" = "Cancel" ] || [ "$back_label" = "Exit" ]; then
+                        __copyet_ui_info "Cancelled."
                     fi
-                    __COPYET_PICKED_GLOBAL_CAT="$new_cat"
-                    return 0
-                fi
-                __copyet_ui_err "Invalid choice '${cat_sel}': enter one of [${hint}]."
-                ;;
-            m|manage)
-                if [ "$allow_manage" -eq 1 ]; then
-                    return 20
-                fi
-                __copyet_ui_err "Invalid choice '${cat_sel}': enter one of [${hint}]."
-                ;;
-            *)
-                if [[ "$cat_sel" =~ ^[0-9]+$ ]] && [ "$cat_sel" -ge 1 ] && [ "$cat_sel" -le "$cat_count" ]; then
-                    __COPYET_PICKED_GLOBAL_CAT="${__COPYET_WRITABLE_GLOBAL_CATS[$((cat_sel - 1))]}"
-                    return 0
-                fi
-                __copyet_ui_err "Invalid choice '${cat_sel}': enter one of [${hint}]."
-                ;;
-        esac
+                    return 10
+                    ;;
+                n|new)
+                    if [ "$allow_new" -eq 1 ]; then
+                        local new_cat="" new_title="" new_dir="" back_to_cats=0
+                        while true; do
+                            printf '\n'
+                            __copyet_ui_prompt "New category folder name (one word, e.g., ai-ml; Enter to go back): "
+                            IFS= read -r new_cat || { __copyet_ui_info "Cancelled."; return 11; }
+                            new_cat="$(__copyet_mod_trim "$new_cat")"
+                            if [ -z "$new_cat" ]; then
+                                back_to_cats=1
+                                break
+                            fi
+                            if ! __copyet_mod_validate_segment "$new_cat" 0; then
+                                __copyet_ui_err "Invalid category name '${new_cat}': $(__copyet_mod_invalid_reason "$new_cat" "category")."
+                                continue
+                            fi
+                            break
+                        done
+                        if [ "$back_to_cats" -eq 1 ]; then
+                            redraw=1
+                            break
+                        fi
+                        new_dir="${__COPYET_WRITABLE_GLOBAL_DIR}/${new_cat}"
+                        if [ ! -d "$new_dir" ]; then
+                            if ! mkdir -p "$new_dir" 2>/dev/null; then
+                                __copyet_ui_err "Failed to create category directory: ${new_dir}"
+                                return 1
+                            fi
+                            chmod a+rX "$new_dir" 2>/dev/null || true
+                            printf '\n'
+                            __copyet_ui_prompt "Optional section title for 'pyet list' (Enter to skip): "
+                            IFS= read -r new_title || new_title=""
+                            new_title="$(__copyet_mod_trim "$new_title")"
+                            if [ -n "$new_title" ]; then
+                                printf '%s\n' "$new_title" > "${new_dir}/header.txt" 2>/dev/null || true
+                                chmod 644 "${new_dir}/header.txt" 2>/dev/null || true
+                            fi
+                            __copyet_ui_ok "Created global category: ${new_dir}"
+                        fi
+                        __COPYET_PICKED_GLOBAL_CAT="$new_cat"
+                        return 0
+                    fi
+                    __copyet_ui_err "Invalid choice '${cat_sel}': enter one of [${hint}]."
+                    ;;
+                m|manage)
+                    if [ "$allow_manage" -eq 1 ]; then
+                        return 20
+                    fi
+                    __copyet_ui_err "Invalid choice '${cat_sel}': enter one of [${hint}]."
+                    ;;
+                *)
+                    if [[ "$cat_sel" =~ ^[0-9]+$ ]] && [ "$cat_sel" -ge 1 ] && [ "$cat_sel" -le "$cat_count" ]; then
+                        __COPYET_PICKED_GLOBAL_CAT="${__COPYET_WRITABLE_GLOBAL_CATS[$((cat_sel - 1))]}"
+                        return 0
+                    fi
+                    __copyet_ui_err "Invalid choice '${cat_sel}': enter one of [${hint}]."
+                    ;;
+            esac
+        done
+        [ "$redraw" -eq 1 ] && continue
     done
 }
