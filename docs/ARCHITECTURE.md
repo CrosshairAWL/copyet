@@ -1,26 +1,26 @@
-# copyet — Architecture & Phase 1 Plan
+# copyet — Architecture
 
-**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash, Lmod-inspired environment and container lifecycle manager for HPC clusters and Linux workstations. See [AGENTS.md](../AGENTS.md) for non-negotiable engineering constraints.
+**copyet** (**Co**ntainer & **Py**thon **E**nvironment **T**oolkit) is a Pure Bash (>= 4.4), Lmod-style lifecycle manager for **Conda/Mamba/Micromamba**, **Python venv**, and **Apptainer/Singularity** environments on HPC clusters and Linux workstations. Current release: `v0.5.0`. See [AGENTS.md](../AGENTS.md) for engineering constraints and [USER_GUIDE.md](USER_GUIDE.md) for usage.
 
 ## Contents
 
-1. [Identity & Coexistence](#1-identity--coexistence)
+1. [Identity & Isolation](#1-identity--isolation)
 2. [Repository Layout](#2-repository-layout)
-3. [Installation & Activation](#3-installation--activation)
+3. [Installation, Activation & Hot-Reload](#3-installation-activation--hot-reload)
 4. [Declarative `.copyet` Module Schema](#4-declarative-copyet-module-schema)
-5. [Module Discovery, Lmod-Style Layout & Default Directories](#5-module-discovery-lmod-style-layout--default-directories)
+5. [Module Discovery, Global Scope & Categories](#5-module-discovery-global-scope--categories)
 6. [CLI Command Surface](#6-cli-command-surface)
 7. [Subsystem Designs](#7-subsystem-designs)
-8. [Phase 1 Milestones & Phase 2 Scope](#8-phase-1-milestones--phase-2-scope)
+8. [Terminal UI & UX Glossary](#8-terminal-ui--ux-glossary)
+9. [Phase 2 Roadmap (Extension Points)](#9-phase-2-roadmap-extension-points)
 
 ---
 
-## 1. Identity & Coexistence
+## 1. Identity & Isolation
 
-- **CLI commands**: `copyet` (primary) and `pyet` (short alias; identical behavior and tab completion).
+- **CLI entrypoints**: `copyet` (primary) and `pyet` (short alias; identical behavior and tab completion).
 - **Batch container runner**: `pyet-run` (Pure Bash executable in `bin/pyet-run`, added to `PATH` by `init/profile.sh`; works with direct calls, `srun`, `mpirun`, and non-Bash subprocesses).
-- **Env var namespace**: `COPYET_*` for config/runtime; `COPYET_ACTIVE_*` for active-session rollback state.
-- **Namespace isolation & coexistence**: Fully isolated commands, paths, and `COPYET_*` env vars so `copyet` coexists cleanly alongside Lmod and other environment managers. Deactivating an existing Conda/venv relies only on standard `$CONDA_PREFIX` / `$VIRTUAL_ENV` checks.
+- **Namespace isolation**: Uses only `copyet` / `pyet` / `pyet-run`, `COPYET_*` config/runtime vars, and `COPYET_ACTIVE_*` active-session rollback vars. Deactivating prior external Conda/venv environments relies strictly on standard `$CONDA_PREFIX` / `$VIRTUAL_ENV` checks so `copyet` coexists cleanly alongside Lmod and other environment managers.
 
 ---
 
@@ -28,24 +28,24 @@
 
 ```text
 copyet/
-├── VERSION                         # Single source of truth for copyet version (no .git dependency)
+├── VERSION                         # Single source of truth for release version (no .git dependency)
 ├── bin/
-│   ├── copyet-setup              # Local & global install / stage / activate / update / rollback / uninstall
-│   └── pyet-run                    # Batch container runner (`exec apptainer exec ...` from COPYET_ACTIVE_CONTAINER_*)
+│   ├── copyet-setup                # Local & global install / stage / activate / update / rollback / uninstall
+│   └── pyet-run                    # Batch container runner (`exec <runtime> exec ...` from COPYET_ACTIVE_CONTAINER_*)
 ├── init/
-│   ├── profile.sh                  # Shell hook: adds bin/ to PATH, defines copyet() & pyet(), export -f, completion
-│   └── completion.bash             # Tab completion for copyet & pyet
+│   ├── profile.sh                  # Silent Bash-guarded shell hook, export -f, hot-reload fingerprint, completion
+│   └── completion.bash             # Interactive tab completion for copyet & pyet
 ├── lib/
 │   ├── core/
-│   │   ├── dispatch.sh             # Global flags & subcommand router
-│   │   ├── config.sh               # Loads defaults -> site copyet.conf -> local copyet.conf
-│   │   ├── ui.sh                   # TTY-aware ANSI colors, 72-col wrap, splash cards, prompts
-│   │   ├── module_io.sh            # Safe INI .copyet parser, validator, atomic writer
-│   │   ├── registry.sh             # COPYET_MODULEPATH & <name>/<version> discovery/precedence
+│   │   ├── dispatch.sh             # Global flags, subcommand router, release-keyed core loaders
+│   │   ├── config.sh               # Data-only loader: defaults -> site copyet.conf -> user copyet.conf -> env
+│   │   ├── ui.sh                   # TTY-aware ANSI colors, 72-col wrap, splash cards, prompts, key highlights
+│   │   ├── module_io.sh            # Safe INI .copyet parser, validator, human-readable error reasons, atomic writer
+│   │   ├── registry.sh             # COPYET_MODULEPATH, <name>/<ver> resolution, POSIX global scope/category picker
 │   │   ├── state.sh                # Active module state, swap-aware Lmod & exact rollback stack
-│   │   └── limiter.sh              # Login-node CPU/thread limiter outside scheduler jobs
+│   │   └── limiter.sh              # Login-node BLAS/OpenMP thread limiter outside scheduler jobs
 │   ├── providers/
-│   │   ├── detect.sh               # Provider scanning, unmanaged target discovery & adopt heuristics
+│   │   ├── detect.sh               # Provider scanning, fast awk/hash-set unmanaged discovery, folder browsing
 │   │   ├── conda_provider.sh       # Anaconda, Miniconda, Miniforge, Mamba, Micromamba
 │   │   ├── python_provider.sh      # System Python, Lmod Python, local PATH Python
 │   │   └── container_provider.sh   # Apptainer / Singularity (Phase 2 slots: Docker, Podman)
@@ -64,25 +64,18 @@ copyet/
 │       ├── use.sh                  # Lmod-style `use` / `unuse` for COPYET_MODULEPATH
 │       ├── doctor.sh               # Diagnostics & module validation (`doctor [mod|--all]`)
 │       ├── ss.sh                   # Slurm submit-script scanner (Open OnDemand Job Composer)
-│       ├── create.sh               # Create new env/image OR adopt existing + generate .copyet
-│       └── manage.sh               # Rename, edit, set-default, delete modules & underlying targets
+│       ├── create.sh               # Interactive Option A wizard + CLI flags for create/adopt (local & global)
+│       └── manage.sh               # Interactive & CLI module management + global category management
 ├── etc/
-│   └── copyet.conf.example         # Documented site/local config template
+│   └── copyet.conf.example         # Documented site/user configuration template
 ├── share/
-│   └── container-shims/            # Helper shims bound into containers (in-container exit hook)
+│   └── container-shims/            # Helper shims bound into interactive containers (in-container exit hook)
 ├── docs/
-│   ├── ARCHITECTURE.md             # Internal design, schema, security model & Phase 2 roadmap
+│   ├── ARCHITECTURE.md             # Current deployed architecture, subsystem design & UX glossary
 │   └── USER_GUIDE.md               # End-to-end user & cluster admin handbook
 ├── tests/
-│   ├── run_tests.sh                # Zero-dependency Pure Bash test harness
-│   ├── test_m1_foundation.sh
-│   ├── test_module_io.sh
-│   ├── test_registry.sh
-│   ├── test_detect.sh
-│   ├── test_load_unload.sh
-│   ├── test_apptainer.sh
-│   ├── test_ss.sh
-│   └── test_manage.sh
+│   ├── run_tests.sh                # Zero-dependency Pure Bash test harness (8 isolated suites)
+│   └── test_*.sh
 ├── AGENTS.md
 ├── CHANGELOG.md
 ├── LICENSE
@@ -91,50 +84,44 @@ copyet/
 
 ---
 
-## 3. Installation & Activation
+## 3. Installation, Activation & Hot-Reload
 
-Release code is decoupled from config and module storage so upgrades and uninstalls never wipe site configs or modules. Both `pyet --version` and `bin/copyet-setup` read the root `VERSION` file directly (zero dependency on `.git/`).
+Release code is decoupled from site config and module storage so upgrades and uninstalls never wipe configs or modules. Both `pyet --version` and `bin/copyet-setup` read root `VERSION` directly (zero `.git/` dependency).
 
-`bin/copyet-setup` subcommands (running with no args on a TTY launches `menu`):
-- `menu`: Interactive wizard covering Local/Global `install`, `update`, `stage`, `activate`/rollback (numbered picker of installed releases), and `uninstall` (standard vs. Danger Zone purge).
-- `install`: Deploy `releases/v<VERSION>`, initialize `etc/copyet.conf` (if absent) and module dirs, point `current`, and configure shell hook.
-- `stage`: Deploy `releases/v<VERSION>` **without** flipping `current` (for canary QA in a single shell via `source <prefix>/releases/v<VERSION>/init/profile.sh`).
+`bin/copyet-setup` subcommands (invoking with no args on a TTY launches the interactive `menu`):
+- `menu`: Interactive wizard for Local/Global `install`, `update`, `stage`, `activate`/rollback (numbered release picker), and `uninstall` (standard vs. Danger Zone purge).
+- `install`: Deploy `releases/v<VERSION>`, initialize `etc/copyet.conf` (if absent) and directories, flip `current`, and set up shell hook.
+- `stage`: Deploy `releases/v<VERSION>` without flipping `current` (canary QA via `source <prefix>/releases/v<VERSION>/init/profile.sh`).
 - `activate <ver>` / `rollback <ver>`: Atomically flip `current -> releases/v<ver>`.
 - `update`: Convenience shortcut (`stage` + `activate` for current `VERSION`).
-- `uninstall [--purge]`: Remove shell hook and `app`/`releases`; keep config and modules unless `--purge` is passed.
+- `uninstall [--purge]`: Remove shell hook and releases; keep config/modules unless `--purge` is passed. Global `--purge` removes empty `envs/`, `images/`, and `<prefix>` via `rmdir` while preserving non-empty `envs/` or `images/`.
 
-### Global Installation (Shared NFS / Stateless Nodes Friendly — Non-Root First)
+### Global Installation (Shared NFS / Stateless HPC Friendly — Non-Root First)
 
-Command: `./bin/copyet-setup install --global --prefix /shared/apps` *(auto-appends `/copyet` → `/shared/apps/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed)*
+Default interactive prefix choices are `/opt/copyet` (system default) or a custom parent/target path (auto-appends `/copyet` unless already ending in `/copyet`, existing direct install, or `--exact-prefix` is passed).
 
 ```text
 <prefix>/
-├── current -> releases/v0.5.0      # Atomic symlink for upgrades & rollbacks across nodes
+├── current -> releases/v0.5.0      # Atomic symlink for zero-downtime upgrades & rollbacks
 ├── releases/
-│   └── v0.5.0/                     # Immutable release (bin/, init/, lib/, share/)
+│   └── v0.5.0/                     # Immutable release (bin/, init/, lib/, share/; chmod a+rX)
 ├── etc/
-│   ├── copyet.conf                 # Site config (never overwritten on update)
+│   ├── copyet.conf                 # Site config (chmod 644; preserved across updates)
 │   └── profile.d-copyet.sh         # Staged 5-line shell hook template (chmod 644)
-├── modules/                        # Global module roots (each subdir auto-added to COPYET_MODULEPATH)
-│   ├── core/                       # Default global category root
-│   │   ├── header.txt              # Optional section title for `pyet list`
-│   │   └── <name>/<ver>.copyet
-│   └── <category>/
-│       ├── header.txt
+├── modules/                        # Default COPYET_GLOBAL_MODULES_DIR (configurable in copyet.conf)
+│   └── <category>/                 # Section folder in `pyet list` (optional header.txt)
 │       └── <name>/
 │           ├── <ver>.copyet
 │           └── default -> <ver>.copyet
-├── envs/                           # Optional default root for global Conda/Venv envs
-└── images/                         # Optional default root for global container images
+├── envs/                           # Optional default storage for global Conda/Venv creates
+└── images/                         # Optional default storage for global container pulls
 ```
 
-- **Non-root / `root_squash` NFS friendly**: Runs as any user with write access to the target prefix without `sudo` (writes `<prefix>/etc/profile.d-copyet.sh` first). If `/etc/profile.d` is not writable, prompts to escalate **only** `sudo install -m 644` (interactive TTY) or prints the 1-line handoff command for root / cluster node image sync (`--profile-d none` skips the system hook).
-- `init/profile.sh` guards on `[ -n "${BASH_VERSION:-}" ] || return 0`, emits zero stdout, prepends `<prefix>/current/bin` to `PATH` (for `pyet-run`), exports `copyet`/`pyet` functions for standard non-login/Slurm shells (no non-standard `#SBATCH` flags required), and registers tab completion only when interactive (`[[ $- == *i* ]]`).
-- Cluster upgrades and rollbacks happen via an atomic `current` symlink flip on shared storage without `root` or rebuilding stateless compute-node images.
+- **Non-root / `root_squash` NFS & restrictive `umask` safe**: Runs without `sudo` into any user/group-writable prefix; applies `chmod -R a+rX` to staged global releases, `755` to `bin/*` and `share/container-shims/*.sh`, and `644` to `etc/copyet.conf` so all cluster users can read/execute even if installed under `umask 077`. If `/etc/profile.d` is not writable, prompts to escalate only `sudo install -m 644` (interactive TTY) or prints the exact handoff command (`--profile-d none` skips the system hook).
+- **Silent, Bash-guarded init**: `init/profile.sh` guards on `[ -n "${BASH_VERSION:-}" ] || return 0`, emits zero stdout, prepends `<prefix>/current/bin` to `PATH`, exports `copyet`/`pyet` for non-login/Slurm subshells, and registers tab completion only in interactive shells (`[[ $- == *i* ]]`).
+- **Automatic Release Hot-Reload**: On each `copyet`/`pyet` call (zero extra forks at shell login), `init/profile.sh` computes a lightweight release fingerprint (`stat -L -c '%d:%i' "$COPYET_ROOT"`, falling back to `readlink -f`). All cached library guards (`dispatch.sh`, `core`, `registry`, `state`, `completion.bash`, providers, runtimes) key on `__COPYET_ACTIVE_LOAD_KEY`: when `copyet-setup update`, `activate`, or `rollback` swaps the release directory inode, already-open SSH/VS Code/OOD shells automatically re-source updated libraries on their next `pyet` command with zero user action.
 
-### Local Installation (Single OS User / Global Override)
-
-Command: `./bin/copyet-setup install --local`
+### Local Installation (Single User / Global Override)
 
 ```text
 ~/.local/share/copyet/
@@ -142,20 +129,19 @@ Command: `./bin/copyet-setup install --local`
 │   ├── current -> releases/v0.5.0
 │   └── releases/v0.5.0/
 ├── modules/                        # User-defined modules
-└── modules-byadmin/                # Admin-created user-request modules
+└── modules-byadmin/                # Admin-provided user-request modules
 ~/.config/copyet/
-└── copyet.conf                     # Local overrides (optional)
+└── copyet.conf                     # User overrides (optional)
 ```
 
-- Appends a fenced `# >>> copyet init >>> ... # <<< copyet init <<<` block to `~/.bashrc` (cleanly removed on `uninstall --local`).
-- Local install overrides global `copyet`/`pyet` functions while retaining visibility into global modules when `COPYET_GLOBAL_MODULES_DIR` is set.
-- `uninstall` preserves `etc/copyet.conf` and `modules/` by default; require `--purge` to delete data.
+- Writes a single fenced `# >>> copyet init >>> ... # <<< copyet init <<<` block to `~/.bashrc` (cleanly removed on uninstall).
+- Overrides global `copyet`/`pyet` functions while retaining `COPYET_GLOBAL_PREFIX`, site `copyet.conf`, and global module visibility.
 
 ---
 
 ## 4. Declarative `.copyet` Module Schema
 
-Versioned INI-style format parsed strictly as data (`lib/core/module_io.sh`). Repeatable keys under `[deps]` and `[flags]` append to arrays; `[flags]` lines are split with a quote-aware Pure Bash tokenizer (supporting `'...'` / `"..."` for paths with spaces, never `eval` or `$(...)`). Values under `[env]` are literal except for controlled expansion of `$HOME` and `$COPYET_ENV_PATH`.
+Versioned INI-style format parsed strictly as data (`lib/core/module_io.sh`)—never `source`d or `eval`ed. Repeatable keys under `[deps]` and `[flags]` append to arrays; `[flags]` lines are split with a quote-aware Pure Bash tokenizer. Values under `[env]` are literal except for controlled expansion of `$HOME` and `$COPYET_ENV_PATH`. Atomic writes (`mktemp` + `chmod 644` + `mv -f`) ensure world-readable global modules without partial writes.
 
 ```ini
 # copyet module file
@@ -176,7 +162,7 @@ path_prepend = /opt/custom/bin  # Repeatable: prepended to PATH
 path_append = /opt/extra/bin    # Repeatable: appended to PATH
 
 [env]
-HF_HOME = /path/to/.cache/hf
+HF_HOME = $HOME/.cache/hf
 
 [flags]
 # Container runtime flags (Apptainer/Singularity; one flag group per line)
@@ -188,52 +174,45 @@ PyTorch 2.4 GPU environment.
 
 ---
 
-## 5. Module Discovery, Lmod-Style Layout & Default Directories
+## 5. Module Discovery, Global Scope & Categories
 
 ### Ordered Search Path (`COPYET_MODULEPATH`)
 
-Module discovery follows Lmod's colon-separated search path model, pre-populated in precedence order (highest wins; shadow collisions emit a warning):
+Pre-populated in precedence order when unset (highest wins; shadow collisions emit a warning):
 
 1. **User-defined**: `$COPYET_USER_MODULES_DIR` (default `~/.local/share/copyet/modules`)
 2. **By-admin (user request)**: `$COPYET_BYADMIN_MODULES_DIR` (default `~/.local/share/copyet/modules-byadmin`)
-3. **Custom / Group / Project roots**: Added dynamically via `pyet use <dir>` (prepended or appended to `COPYET_MODULEPATH`)—enables shared team/group modules without global admin privileges.
-4. **Global category roots**: Every category subdirectory under `$COPYET_GLOBAL_MODULES_DIR` (default `<prefix>/modules/core`, plus any sibling category dirs such as `ai-ml/`, `bio/`). Each root prints as its own section in `pyet list` (using `header.txt` if present).
+3. **Custom / Group / Project roots**: Added dynamically via `pyet use [--append] <dir>` / removed via `pyet unuse <dir>`
+4. **Global category roots**: Immediate subdirectories under `$COPYET_GLOBAL_MODULES_DIR` (`$COPYET_DEFAULT_GLOBAL_CATEGORY`, default `core`, listed first, followed by sibling category folders sorted alphabetically). Category names organize sections in `pyet list` (using `header.txt` if present) and are **never** part of the module ID typed in `pyet load`.
 
-### Lmod-Style `<name>/<version>` Module Naming
+### Lmod-Style `<name>/<version>` Naming & Resolution
 
-Inside any root in `COPYET_MODULEPATH`, both **Lmod-style versioned folders** and **flat module files** are supported:
+- **`pyet load <name>/<ver>`**: Loads exact `<root>/<name>/<ver>.copyet`.
+- **`pyet load <name>`** (or shorthand `pyet <name>`): Resolves `<name>/default` symlink first; otherwise highest numeric-leading version (`^[0-9]` via `sort -V`), falling back to non-numeric tags only if no numeric versions exist.
+- **Flat modules**: `<root>/<name>.copyet` supported alongside versioned folders, with collision checks preventing both `<name>.copyet` and `<name>/` in the same root.
+- **Identifier rules**: `[a-zA-Z0-9._+-]`; rejects spaces, `..`, leading `-`, reserved version `default`, and built-in CLI subcommands as top-level `<name>` in `create`/`manage`, reporting specific human-readable reasons (`__copyet_mod_invalid_reason`).
 
-```text
-<module-root>/
-├── header.txt                              # Optional section header for `pyet list`
-├── quicktest.copyet                        # Flat module -> `pyet load quicktest`
-└── pytorch/                                # Versioned module folder (Lmod style)
-    ├── 2.3-cuda12.1.copyet                 # Exact load -> `pyet load pytorch/2.3-cuda12.1`
-    ├── 2.4-cuda12.4.copyet
-    └── default -> 2.4-cuda12.4.copyet      # Optional symlink -> `pyet load pytorch`
-```
+### POSIX-Permission Global Scope & Delegated Categories (`lib/core/registry.sh`)
 
-**Resolution rules (matching Lmod):**
-- **`pyet load pytorch/2.4-cuda12.4`**: Loads that exact `<name>/<version>.copyet`.
-- **`pyet load pytorch`**: Checks `pytorch/default` symlink first; if absent, selects the highest **numeric-leading** version (`^[0-9]` via `sort -V`), falling back to non-numeric tags (e.g., `dev`, `nightly`) only if no numeric versions exist.
-- **`pyet load quicktest`**: Loads flat `quicktest.copyet`.
-- **No flat + folder collision**: A single module root cannot hold both `<name>.copyet` and `<name>/` simultaneously (`create`/`manage` enforces this; use `manage rename <name> <name>/<ver>` to promote a flat module).
-- **Safe identifier rules**: `<name>` and `<version>` allow only `[a-zA-Z0-9._+-]`; reject `..`, leading `-`, and the reserved version name `default`. Also reject built-in CLI subcommand names (`help`, `version`, `list`, `info`, `load`, `unload`, `exit`, `quit`, `active`, `act`, `use`, `unuse`, `doctor`, `ss`, `create`, `manage`) as top-level `<name>` in `create`/`manage` so `pyet <mod>` shorthand never collides (`pyet load <mod>` remains unambiguous for hand-crafted files).
-- Category directory names (`core/`, `ai-ml/`, etc.) are root paths in `COPYET_MODULEPATH`, **not** part of the module ID typed by the user.
+- Both `pyet create` and `pyet manage` inspect POSIX write permissions (`[ -w ]`) on `COPYET_GLOBAL_MODULES_DIR` and its immediate category subdirectories (zero hardcoded usernames or Unix groups):
+  - **Regular users** (no global write access): skip scope/category menus completely and operate directly on `~/.local/share/copyet/modules`.
+  - **Cluster admins** (writable global parent): see a **User defined (default) vs. Global** scope picker, writable categories with `header.txt` titles, fixed `(n) + Create new category` in `create`, and fixed `(m) Manage categories` in `manage`.
+  - **Delegated domain/lab admins** (read-only parent, writable subset of categories): see Global scope restricted strictly to their writable categories (without `+ Create new category` or category rename/delete).
+- Interactive shortcuts: `pyet create --global [category]` and `pyet manage --global [category]`.
 
-### Default Directories (Configurable in `copyet.conf`)
+### Default Directories (Configurable in [copyet.conf.example](../etc/copyet.conf.example))
 
-| Setting (`copyet.conf`) | Default (Local / User) | Default (Global / `--global`) | Purpose |
+| Setting (`copyet.conf`) | Default (User) | Default (Global / `--global`) | Purpose |
 | :--- | :--- | :--- | :--- |
 | `COPYET_USER_MODULES_DIR` | `~/.local/share/copyet/modules` | — | User-defined `.copyet` modules |
 | `COPYET_BYADMIN_MODULES_DIR` | `~/.local/share/copyet/modules-byadmin` | — | Admin-provided user-request modules |
-| `COPYET_GLOBAL_MODULES_DIR` | `<global-prefix>/modules` *(if present)* | `<prefix>/modules` | Parent of global category roots (`core/` default) |
-| `COPYET_DEFAULT_GLOBAL_CATEGORY` | — | `core` | Default category subdir when using `--global` |
-| `COPYET_DEFAULT_CONDA_ENV_DIR` | `~/.conda/envs` | `<prefix>/envs` | Default target dir for `create` Conda/Mamba envs |
-| `COPYET_DEFAULT_ENV_DIR` | `~/copyet-envs` | `<prefix>/envs` | Default target dir for `create` Python Venv envs |
+| `COPYET_GLOBAL_MODULES_DIR` | `<global-prefix>/modules` *(if present)* | `<prefix>/modules` | Single parent of global category roots (`core/` default) |
+| `COPYET_DEFAULT_GLOBAL_CATEGORY` | — | `core` | Default global category subdir |
+| `COPYET_DEFAULT_CONDA_ENV_DIR` | `~/.conda/envs` | `<global-prefix>/envs` | Default dir for new Conda/Mamba envs |
+| `COPYET_DEFAULT_ENV_DIR` | `~/copyet-envs` | `<global-prefix>/envs` | Default dir for new Python Venv envs |
 | `COPYET_DEFAULT_PYTHON` | `latest` | `latest` | Default Python version spec for new Conda envs |
-| `COPYET_DEFAULT_IMAGE_DIR` | `~/copyet-images` | `<prefix>/images` | Default target dir for `create` pulled `.sif` images |
-| `COPYET_APPTAINER_TMPDIR` | `~/.cache/copyet/tmp` | *(site-configured)* | Override `APPTAINER_TMPDIR` (avoids filling `tmpfs` `/tmp`) |
+| `COPYET_DEFAULT_IMAGE_DIR` | `~/copyet-images` | `<global-prefix>/images` | Default dir for pulled `.sif` images |
+| `COPYET_APPTAINER_TMPDIR` | `~/.cache/copyet/tmp` | *(site-configured)* | Override `APPTAINER_TMPDIR` (protects `tmpfs` `/tmp`) |
 | `COPYET_APPTAINER_CACHEDIR` | `~/.cache/copyet/apptainer` | *(site-configured)* | Override `APPTAINER_CACHEDIR` |
 
 ---
@@ -246,96 +225,82 @@ Usage: `copyet [global-opts] <command> [args]` or `pyet [global-opts] <command> 
 | :--- | :--- |
 | `-h`, `--help`, `help` | Print usage and command list. |
 | `-v`, `--version`, `version` | Print version and active install root (local vs. global). |
-| `list [--tag <tag>]` | List modules per `COPYET_MODULEPATH` root (`header.txt` title), showing `<name>/<version>` (marking symlinked default `(D)`), color-coded by `type`, with optional `--tag` filtering against `[meta] tags`. |
-| `info <mod>` | Print module spec, deps, flags, and `[info]` across all matching tiers (`<name>` or `<name>/<version>`; read-only). |
-| `load [--batch] <mod>` / `<mod>` | Unload any active (or submit-time inherited) `COPYET_ACTIVE_*` state, resolve `<name>` (via `default`/latest) or `<name>/<version>`, apply `[deps]` and `[env]`, activate runtime (`--batch` forces non-interactive container mode), apply login-node limiter if outside Slurm. Automatically rolls back partial state if any step fails. |
-| `unload` / `exit` / `quit` | Deactivate active runtime and **strictly revert only** the Lmod modules, `PATH` entries, `[env]` keys (restoring prior values), thread limiter, and `PS1` tracked in `COPYET_ACTIVE_*`. |
-| `active` / `act` | Show active `copyet` module, type, env path, and loaded deps. |
-| `use <dir>` / `unuse <dir>` | Add or remove a module root directory in `COPYET_MODULEPATH` for the current session (Lmod `module use` / `unuse` equivalent). |
-| `doctor [mod \| --all]` | Check install mode, `VERSION`, `COPYET_MODULEPATH`, detected providers/GPUs, and optionally validate `.copyet` module(s), `env_path`, Lmod deps, and `default` symlinks. |
-| `ss [script]` | Scan a Slurm submit script (auto-detect `#SBATCH` in CWD if omitted) and load its `module`/`ml` and `copyet`/`pyet` lines (Open OnDemand Job Composer workflow). |
-| `create [opts]` | Interactive wizard + CLI flags (`--mode create\|adopt`, `--type`, `--name <name[/ver]>`, `--set-default`, `--global [cat]`) to create a new env/pull image into default or custom dir OR adopt an existing one and generate `.copyet`. |
-| `manage [opts]` | Interactive wizard + CLI flags (`rename`, `edit`, `delete`, `set-default`) for `.copyet` modules and (safely) their underlying envs/images. |
+| `list [--tag <tag>]` | List modules per `COPYET_MODULEPATH` root (`header.txt` title), marking symlinked default `(D)`, color-coded by `type`, with case-insensitive `--tag` filtering. |
+| `info <mod>` | Print module spec, deps, flags, and `[info]` across all matching tiers (including shadowed matches; read-only). |
+| `load [--batch] <mod>` / `<mod>` | Unload any active (or submit-time inherited) `COPYET_ACTIVE_*` state, resolve module, apply `[deps]`/`[env]`, activate runtime, apply login-node limiter outside scheduler jobs; rolls back atomically on failure. |
+| `unload` / `exit` / `quit` | Deactivate active runtime and strictly revert only Lmod deps (restoring displaced same-family modules), `PATH`, `[env]`, thread limiter, and `PS1` tracked in `COPYET_ACTIVE_*`. |
+| `active` / `act` | Show active module, type, env path, and loaded deps. |
+| `use [--append] <dir>` / `unuse <dir>` | Add or remove a module root in `COPYET_MODULEPATH` for the current session. |
+| `doctor [mod \| --all]` | Report install mode, `VERSION`, `COPYET_MODULEPATH`, detected providers/GPUs, guardrails, and optionally validate `.copyet` module(s). |
+| `ss [--dry-run] [script]` | Safely scan a `#SBATCH` submit script and replay only `module`/`ml`, `COPYET_CONTAINER_FLAGS`, and `copyet`/`pyet` lines (never sources or executes job commands). |
+| `create [--global [cat]] [opts]` | Interactive Option A 2×2 wizard or CLI flags to create/pull new envs/images or adopt existing targets (including folder browsing). |
+| `manage [--global [cat]] [opts]` | Interactive menu or CLI flags (`edit`, `set-default`, `rename`, `delete`) plus global category management (`(m)` rename, `header.txt` title, delete empty). |
 
 ---
 
 ## 7. Subsystem Designs
 
-### Provider & "Forgot Creator/Platform" Discovery (`lib/providers/detect.sh`)
+### Provider & Fast Adopt Discovery (`lib/providers/detect.sh`, `lib/commands/create.sh`)
 
-1. **Available provider scanning** (supports **Local PATH**, **System/OS**, and **Lmod**):
-   - Conda managers (`conda`, `mamba`, `micromamba`): scan loaded `LOADEDMODULES`, `module -t avail` (matching `conda|anaconda|miniconda|miniforge|mamba`), active `PATH` (deduplicated against loaded Lmod paths), and common local roots (`~/miniconda3`, `~/miniforge3`, `~/anaconda3`, `~/mambaforge`, `~/.local/bin/micromamba`).
-   - Python binaries (`python3`): scan active `PATH`, `/usr/bin/python3` (plus versioned `/usr/bin/python3.<minor>` deduplicated by `readlink -f`, labeled with detected Python version), and Lmod Python modules.
-   - Container runtimes: scan `apptainer` / `singularity` via `PATH` and Lmod (Phase 2 adds `podman` and `docker`).
-2. **Bounded unmanaged target discovery (for `pyet create` adopt picker)**:
-   - Shallow, Lustre/NFS-safe scans (never deep recursive `find ~`) reading `~/.conda/environments.txt` (skipping base Conda installation roots), standard 1-level Conda/Venv/container folders, and CWD (`.venv`, `./*/pyvenv.cfg`, `./*.sif`). Cross-checks canonical `readlink -f` paths against existing `.copyet` modules in `COPYET_MODULEPATH` to display only unmanaged targets.
-3. **Adopting an existing target when creator/platform is forgotten**:
-   - **Conda env (`<dir>/conda-meta/`)**:
-     1. Inspect `<dir>/conda-meta/history` (`# cmd:`) and parent layout (`<conda_root>/envs/<name>`) to infer original manager/root.
-     2. Match `<conda_root>` against Lmod modules or local/system installs.
-     3. If the original manager is missing or ambiguous, present detected working Conda/Mamba/Micromamba providers and let the user confirm.
-   - **Python Venv (`<dir>/pyvenv.cfg`)**:
-     1. Parse `home = <python_bin_dir>` and `version = ...`.
-     2. Classify `<python_bin_dir>` as system, local, or Lmod (matching against `MODULEPATH` / `module show`) and offer to record any required Lmod module in `[deps]`.
-   - **Container image**:
-     1. File path: inspect header/magic bytes (`run-singularity` / SIF header or `apptainer sif list`) to identify Apptainer/Singularity.
-     2. Phase 2 hook: non-file image ref (`repo:tag`) queries `podman images` / `docker images`.
+- **Provider scanning** (Lmod, active `PATH`, system/OS, local roots): scans Conda/Mamba/Micromamba (deduplicating loaded Lmod paths), system/Lmod `python3` with version labels, and `apptainer`/`singularity`.
+- **Fast NFS-safe unmanaged discovery**:
+  - Extracts `[runtime] env_path` across all target `.copyet` files in a **single POSIX `awk` pass** and stores canonical `readlink -f` paths in an `O(1)` Bash associative array.
+  - Checks `*.sif`/`*.simg` extensions before reading magic headers so scanning large NFS image directories avoids per-file opens.
+  - **Scope-aware managed filtering**: user-defined adopt filters against all `COPYET_MODULEPATH` roots; **Global adopt** filters against global category roots only so personal test modules never hide shared targets from global publishing.
+  - **1-level folder browsing** (`__copyet_detect_scan_dir_targets`): entering a directory path during adopt scans 1 level deep and displays a numbered picker of unmanaged `.sif`/sandbox images or Conda/venv envs inside it.
+  - **Origin heuristics**: infers creator/provider from `conda-meta/history`, `pyvenv.cfg`, or SIF magic headers; global adopt warns if a target lives under `$HOME` or lacks world-read (`o+r`) permission.
+- **Interactive `create` flow**: Scope (if writable global) → Option A 2×2 action menu (`Create Python`, `Pull container`, `Adopt Python`, `Adopt container`) → env/image selection & provider confirm → *(Global only)* category selection right before `Module name` → tags/info/default.
 
-### Conda & Venv Runtimes, Swap-Aware Lmod & Conflict Warnings (`lib/runtimes/{conda,venv}.sh`, `lib/core/state.sh`, `lib/commands/load.sh`)
+### Conda, Venv & Swap-Aware Lmod (`lib/runtimes/{conda,venv}.sh`, `lib/core/state.sh`, `lib/commands/load.sh`)
 
-- **Manager-native hooks**: Activate via proper shell hooks (`conda.sh` / `conda shell.bash hook` → `conda activate`, `mamba.sh` → `mamba activate`, `micromamba shell hook --shell bash` → `micromamba activate`)—never deprecated `source activate`. Hook-added `condabin` entries are tracked on `COPYET_ACTIVE_PATH_PREPEND` for clean unload rollback.
-- **Swap-aware Lmod tracking & atomic rollback**: `load.sh` records each applied `[deps]` / `[env]` step in `COPYET_ACTIVE_*` and rolls back cleanly on failure. When loading a module displaces another version of the same Lmod family (e.g. `Anaconda3/2025` → `Anaconda3/2024`), `state.sh` warns transparently and records the displaced module in `COPYET_ACTIVE_LMOD_RESTORE` so `pyet unload` restores it automatically.
-- **Transparent pre-load conflict warnings**: Announces deactivation of prior external venv/Conda environments and warns (without silently unloading unrelated user Lmod modules) when pre-loaded Conda/Python Lmod modules or `PYTHONHOME`/`PYTHONPATH` may conflict with the module being loaded.
+- Activates Conda/Mamba/Micromamba strictly via manager-native shell hooks (never deprecated `source activate`) and tracks hook-added `condabin` entries for clean unload.
+- Detects same-family pre-loaded Lmod swaps, warns transparently, and restores displaced modules via `COPYET_ACTIVE_LMOD_RESTORE` on unload. Emits transparent warnings for unrelated pre-loaded Conda/Python Lmod modules or `PYTHONHOME`/`PYTHONPATH` leaks.
 
-### Apptainer Runtime (`lib/runtimes/apptainer.sh`)
+### Apptainer Runtime (`lib/runtimes/apptainer.sh`, `bin/pyet-run`)
 
-- **GPU auto-detection**: Detects NVIDIA (`nvidia-smi -L`, `SLURM_JOB_GPUS`, `CUDA_VISIBLE_DEVICES` → `--nv`) and AMD (`rocm-smi`, `/dev/kfd` → `--rocm`); warns on conflict with explicit `[flags]` and deduplicates flags.
-- **Non-clobbering binds & trap-safe cleanup**: Append shim binds to any existing `APPTAINER_BIND` (restoring the prior value on exit). Save any caller `INT`/`TERM` traps via `trap -p` before installing temporary shim cleanup and restore them immediately upon return so caller shell traps are never clobbered.
-- **Interactive (`[[ $- == *i* && -t 0 ]]` without `--batch`)**: Prompts for optional extra flags, binds temporary in-container `copyet`/`pyet` exit shim (so `pyet exit|quit|unload` exits the container), runs `apptainer run`, and cleans up shims/vars/traps on exit.
-- **Non-interactive / Slurm Batch (`! [[ $- == *i* && -t 0 ]]` or `--batch`)**: Exports `COPYET_ACTIVE_CONTAINER_*` state (runtime binary, image path, resolved flags) so `bin/pyet-run` executes `exec apptainer exec <flags> <sif> "$@"` directly (supporting `pyet-run <cmd>`, `srun pyet-run <cmd>`, and `mpirun ... pyet-run <cmd>` with direct Slurm signal delivery and zero wrapper-flag collisions). Reads optional `COPYET_CONTAINER_FLAGS` (quote-aware tokenized without `eval`) and exits non-zero to `stderr` if invoked with no active container module or command.
-- **Stateless node / shared storage guardrails**: Configurable `COPYET_APPTAINER_TMPDIR`, `COPYET_APPTAINER_CACHEDIR`, `COPYET_DEFAULT_ENV_DIR`, and `COPYET_DEFAULT_IMAGE_DIR` in `copyet.conf` to avoid filling RAM-backed `tmpfs` `/tmp` on stateless compute nodes, plus an optional warning when building/pulling on login nodes.
+- Auto-detects NVIDIA (`--nv`) and AMD (`--rocm`) GPUs with conflict warnings and flag deduplication.
+- Non-clobbering `APPTAINER_BIND` appends and trap-safe (`trap -p`) `INT`/`TERM` restore with zero `eval`.
+- **Interactive TTY** (without `--batch`): prompts for optional extra flags, binds temporary `share/container-shims/exit-shim.sh` (`pyet exit|quit|unload`), runs `apptainer run`, and restores host state on exit.
+- **Non-interactive / Slurm Batch** (or `--batch`): exports `COPYET_ACTIVE_CONTAINER_*` so `bin/pyet-run` executes `exec <runtime> exec <flags> <image> "$@"` cleanly with `srun`/`mpirun` and optional `COPYET_CONTAINER_FLAGS`.
+- Enforces configurable `APPTAINER_TMPDIR` / `APPTAINER_CACHEDIR` guardrails to protect RAM-backed `tmpfs` `/tmp` on stateless compute nodes.
 
-### `manage` Safety Rules (`lib/commands/manage.sh`)
+### Lifecycle & Category Management (`lib/commands/manage.sh`)
 
-- **Scope**: Regular OS users can only manage user modules; `--global` requires write permission on `$COPYET_GLOBAL_MODULES_DIR`.
-- **Rename**:
-  - Supports renaming flat `<name>` or versioned `<name>/<version>` modules, promoting flat modules to versioned (`rename foo foo/v1`), and automatically updating any `default` symlink pointing to the renamed version.
-  - Type-aware interactive flow & underlying target rename:
-    - **Apptainer `.sif`**: interactive menu offers (1) module name only, (2) `.sif` file only (updates `env_path` atomically), or (3) both (warns if other modules reference the same `.sif`).
-    - **Conda env**: interactive flow keeps the env directory in place and renames the module only; CLI `--rename-target` supports optional `conda rename` with an explicit slow / 2x-disk warning.
-    - **Python Venv**: refuses moving the venv directory (breaks hardcoded shebangs/`VIRTUAL_ENV`) and renames only the `.copyet` module.
-- **Set Default**: Updates `<name>/default -> <version>.copyet` symlink for versioned modules.
-- **Edit**: Menu-driven interactive editor (1-click import of newly loaded shell Lmod modules, searchable `module avail` picker, Readline `<TAB>` PATH entries, multi-line `[env]`, container `[flags]`, tags/info, plus `$EDITOR` mode with post-edit schema validation) and CLI flags.
-- **Delete**: Ask separately whether to (1) unregister from `copyet` only, or (2) delete permanently (requires typing literal `yes` after a bold-red Danger Zone summary). Scans all user `.copyet` modules before deleting an env/image, warns if shared or currently active, cleans up dangling `default` symlinks, empty folders, and stale `~/.conda/environments.txt` entries.
-
-### Terminal UI (`lib/core/ui.sh`)
-
-- **72-column prose wrapping**: `__copyet_ui_info`/`ok`/`warn`/`err` wrap prose at 72 columns total (`| ` flush for info; aligned under message text for `[OK]`/`[WARN]`/`[ERR]`), keeping file paths, compact `Label: /path` confirmations, commands, and tabular rows unbroken.
-- **Unified visual affordances**: Shared runtime type color palette (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and numbered choices with `(0) Exit`/`Cancel` across top-level menus, and ANSI-aware bordered splash cards (`__copyet_ui_box`), degrading cleanly under `--no-color`, `NO_COLOR`, or non-TTY pipes.
+- **Module actions**: menu-driven `edit` (1-click import of newly loaded Lmod modules, searchable `module avail` picker, Readline `<TAB>` `PATH` completion, multi-line `[env]`, `[flags]`, tags/info, `$EDITOR` with post-edit validation), atomic `set-default`, type-aware `rename` (3-way module/`.sif`-only/both for Apptainer; safe module-only default for Conda/Venv), and guarded `delete` (unregister vs. Danger Zone literal-`yes` permanent delete, shared-target scan, dangling default & `~/.conda/environments.txt` cleanup).
+- **Global category management (`(m)`)**: interactive rename (updating current shell `COPYET_MODULEPATH`), `header.txt` title edit/clear, and safe empty-category deletion (refuses categories containing `.copyet` modules).
 
 ### Login-Node Limiter (`lib/core/limiter.sh`)
 
-- Runs only when enabled in `copyet.conf` and outside Slurm (`-z "$SLURM_JOB_ID"`).
-- Saves prior `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS`, and `NUMEXPR_NUM_THREADS` in `COPYET_ACTIVE_SAVED_*` and restores them cleanly on `pyet unload`.
+- Applies only when enabled in `copyet.conf` and outside scheduler jobs (`SLURM_JOB_ID`, `PBS_JOBID`, `LSB_JOBID`); saves and restores prior `OMP`/`MKL`/`OPENBLAS`/`VECLIB`/`NUMEXPR` thread env vars on unload.
 
 ---
 
-## 8. Phase 1 Milestones & Phase 2 Scope
+## 8. Terminal UI & UX Glossary
 
-### Phase 1 Milestones
+Implemented in `lib/core/ui.sh` with clean degradation under `--no-color`, `NO_COLOR`, or non-TTY pipes:
+- **72-column prose wrapping**: `__copyet_ui_info`/`ok`/`warn`/`err` wrap prose at 72 columns total (`| ` flush for info; aligned under message text for `[OK]`/`[WARN]`/`[ERR]`), keeping file paths, compact `Label: /path` lines, commands, and tables unbroken.
+- **Visual affordances**: unified runtime badge colors (`conda`/`mamba` green, `venv` cyan, `apptainer`/`singularity` magenta), bold-cyan prompts and menu keys (both numbered `(1)`/`(0)` and fixed single-letter `(n)`/`(m)`), bordered splash/summary cards (`__copyet_ui_box`), human-readable validation reasons (`__copyet_mod_invalid_reason`), re-prompt loops on invalid input, and hierarchical `(0) Back` / `(0) Exit` navigation.
 
-| Milestone | Scope & Exit Criteria |
-| :--- | :--- |
-| **M1 — Foundation & Installer** | Repo skeleton, `VERSION`, `init/profile.sh` (`copyet` & `pyet`), `lib/core/{dispatch,config,ui}.sh`, `help`, `version`, `bin/copyet-setup` (`install`/`stage`/`activate`/`update`/`rollback`/`uninstall` for `--local` & `--global`), `tests/run_tests.sh`. |
-| **M2 — Module Format & Registry** | `lib/core/{module_io,registry}.sh`, `list`, `info`, `use`/`unuse` (`COPYET_MODULEPATH`), Lmod-style `<name>/<version>` + `default` symlink resolution + shadow warnings + category headers, `tests/test_module_io.sh`, `tests/test_registry.sh`. |
-| **M3 — Load/Unload (Conda & Venv)** | `lib/core/{state,limiter}.sh`, `lib/providers/{conda,python}_provider.sh`, `lib/runtimes/{conda,venv}.sh`, `load`, `unload`, `active`, strict rollback tests (`tests/test_load_unload.sh`). |
-| **M4 — Apptainer & Slurm Scanner** | `lib/providers/container_provider.sh`, `lib/runtimes/apptainer.sh` (GPU auto-detect, trap-safe interactive shim, `--batch`), `bin/pyet-run`, `lib/commands/ss.sh`, `tests/test_ss.sh`. |
-| **M5 — `create` & Auto-Detection** | `lib/providers/detect.sh` (Lmod/system/local scanning + forgotten creator/platform heuristics), `lib/commands/create.sh` (create + adopt; interactive + CLI flags), `tests/test_detect.sh`. |
-| **M6 — `manage`, `doctor`, Completion & QA** | `lib/commands/manage.sh` (`rename`/`edit`/`delete`/`set-default` + symlink & shared-target safety checks), `lib/commands/doctor.sh`, `init/completion.bash`, `tests/test_manage.sh`, full `shellcheck` pass, `README.md`. |
+### UI/UX Glossary (Shared Design Vocabulary)
 
-### Deferred to Phase 2 (Extension Points Reserved)
+| Term | Meaning | Behavior / Notes |
+| :--- | :--- | :--- |
+| **Splash card** | Bordered title/summary box at the top of a command (`__copyet_ui_box`) | Anchors command identity and purpose |
+| **Breadcrumb** | Single-line path showing current menu depth | e.g., `\| Path: pyet manage > Global > ai-ml` |
+| **Scroll mode** | Standard sequential terminal output (prompts append below previous output) | Default today; keeps prior `ls`/paths visible in scrollback |
+| **Alt-screen (ATM mode)** | Temporary secondary screen (`\033[?1049h` / `\033[?1049l`, like `vim`/`htop`) redrawing each step under a fixed splash card + breadcrumb | Preserves main terminal scrollback; must exit alt-screen before external tools (`conda`, `apptainer`, `$EDITOR`) and on `INT`/`TERM` |
+| **Full-screen clear** | Running `clear` directly on the main terminal screen | Wipes prior terminal output from view (prefer **Alt-screen** over this) |
+| **In-place redraw** | Moving cursor up (`\033[u`/`\033[J`) to overwrite recent lines in main screen | Fragile in Pure Bash when panes scroll or wrap (avoid) |
+| **Back navigation** | `(0) Back` steps up one menu level; `(0) Exit` appears only at top level | Always exits cleanly on `EOF` / `Ctrl-D` |
+| **Re-prompt loop** | Invalid input prints the exact reason and re-asks the same prompt instead of exiting | Prevents losing multi-step progress on typos |
+| **Fixed action key** | Permanent single-letter shortcut for non-list actions so keys never shift as list length changes | `(n)` Create new category, `(m)` Manage categories |
+
+---
+
+## 9. Phase 2 Roadmap (Extension Points)
 
 - `lib/runtimes/docker.sh` and `lib/runtimes/podman.sh` (image-store lifecycle, `tag`+`rmi` rename, GPU flags, `pyet-run` support).
 - `uv` Python/venv provider.
 - Optional standalone import/migration converters for legacy shell-wrapper module files.
-- Enhanced memory/cgroup limiter support.
+- Optional symlinked global category directories and enhanced memory/cgroup limiter support.
+- Planned interactive UI/UX polish (`Breadcrumb` trails and optional `Alt-screen` evaluation for `pyet manage` / `pyet create`).
