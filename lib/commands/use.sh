@@ -104,6 +104,13 @@ __copyet_cmd_use() {
             fi
         done
 
+        if [ -n "${__COPYET_REG_UNUSED_DIRS:-}" ]; then
+            local u_pad=":${__COPYET_REG_UNUSED_DIRS}:"
+            u_pad="${u_pad//":${norm_target}:"/:}"
+            u_pad="${u_pad#:}"
+            __COPYET_REG_UNUSED_DIRS="${u_pad%:}"
+        fi
+
         export COPYET_MODULEPATH="$joined"
         if [ "$append_mode" -eq 1 ]; then
             __copyet_ui_ok "Appended module root: $norm_target"
@@ -141,6 +148,15 @@ __copyet_cmd_use() {
                 joined="${joined}:${item}"
             fi
         done
+    fi
+
+    if [ -n "${__COPYET_REG_UNUSED_DIRS:-}" ]; then
+        case ":${__COPYET_REG_UNUSED_DIRS}:" in
+            *":${norm_target}:"*) ;;
+            *) __COPYET_REG_UNUSED_DIRS="${__COPYET_REG_UNUSED_DIRS}:${norm_target}" ;;
+        esac
+    else
+        __COPYET_REG_UNUSED_DIRS="$norm_target"
     fi
 
     export COPYET_MODULEPATH="$joined"

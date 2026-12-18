@@ -284,6 +284,75 @@ test_collision_and_dangling_symlink() {
     assert_contains "$edge_out" "dup/1.0" "still lists valid versions when default symlink is dangling"
 }
 
+# --- 6. Dynamic global category discovery & COPYET_MODULEPATH sync ---
+
+test_new_global_category_sync() {
+    local dyn_global="$TMP_ROOT/dyn_global"
+    local dyn_core="${dyn_global}/modules/core"
+    local dyn_cat="${dyn_global}/modules/containers"
+    mkdir -p "$dyn_core"
+    write_sample_module "${dyn_core}/base/1.0.copyet" "venv" "cpu" "/envs/base" "Base"
+
+    # Already-open shell initializes COPYET_MODULEPATH via `pyet list`, then a new
+    # global category is added on disk (or via `pyet create`): subsequent `pyet list`
+    # must immediately see it, while `pyet unuse` keeps it excluded.
+    local sync_out
+    sync_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_PREFIX="$dyn_global" \
+        bash --noprofile --norc -c "
+            set -u
+            source '$REPO_ROOT/init/profile.sh'
+            pyet --no-color list >/dev/null
+            echo \"BEFORE_MP=\$COPYET_MODULEPATH\"
+            mkdir -p '$dyn_cat'
+            cat > '${dyn_cat}/ngc.copyet' <<'MOD'
+[meta]
+schema = 1
+type = apptainer
+[runtime]
+provider = system
+source = /usr/bin/apptainer
+manager = apptainer
+env_path = /img/ngc.sif
+MOD
+            pyet --no-color list
+            echo \"AFTER_MP=\$COPYET_MODULEPATH\"
+            pyet --no-color unuse '$dyn_cat' >/dev/null
+            echo '--- AFTER UNUSE ---'
+            pyet --no-color list
+        " 2>/dev/null)"
+
+    assert_not_contains "$(printf '%s\n' "$sync_out" | grep '^BEFORE_MP=')" "$dyn_cat" "initial COPYET_MODULEPATH does not yet contain new global category"
+    assert_contains "$sync_out" "AFTER_MP=" "captured updated COPYET_MODULEPATH"
+    assert_contains "$(printf '%s\n' "$sync_out" | grep '^AFTER_MP=')" "$dyn_cat" "new global category automatically added to COPYET_MODULEPATH"
+    assert_contains "$(printf '%s\n' "$sync_out" | sed '/--- AFTER UNUSE ---/,$d')" "ngc" "pyet list immediately shows module in newly created global category"
+    assert_not_contains "$(printf '%s\n' "$sync_out" | sed -n '/--- AFTER UNUSE ---/,$p')" "ngc" "explicitly unused global category is not re-added by auto-sync"
+
+    # Explicit user-supplied COPYET_MODULEPATH must never be mutated by global category auto-sync
+    local custom_out
+    custom_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_PREFIX="$dyn_global" COPYET_MODULEPATH="$dyn_core" \
+        bash --noprofile --norc -c "
+            source '$REPO_ROOT/init/profile.sh'
+            pyet --no-color list
+            echo \"CUSTOM_MP=\$COPYET_MODULEPATH\"
+        " 2>/dev/null)"
+    assert_contains "$custom_out" "CUSTOM_MP=${dyn_core}" "explicit COPYET_MODULEPATH is preserved untouched"
+    assert_not_contains "$custom_out" "ngc" "explicit COPYET_MODULEPATH does not auto-append unconfigured categories"
+
+    # Explicit __copyet_registry_ensure_in_modulepath works even on an already-populated COPYET_MODULEPATH
+    local ensure_out
+    ensure_out="$(HOME="$FIX_HOME" COPYET_GLOBAL_PREFIX="$dyn_global" COPYET_MODULEPATH="$dyn_core" \
+        bash --noprofile --norc -c "
+            source '$REPO_ROOT/init/profile.sh'
+            source '$REPO_ROOT/lib/core/dispatch.sh'
+            __copyet_load_core_libs
+            __copyet_config_load
+            __copyet_require_registry
+            __copyet_registry_ensure_in_modulepath '$dyn_cat'
+            echo \"ENSURED_MP=\$COPYET_MODULEPATH\"
+        ")"
+    assert_contains "$ensure_out" "ENSURED_MP=${dyn_core}:${dyn_cat}" "__copyet_registry_ensure_in_modulepath appends newly created category cleanly"
+}
+
 # --- Run All ---
 
 test_resolution_and_precedence
@@ -291,6 +360,7 @@ test_list_and_tag_filter
 test_info_command
 test_use_unuse
 test_collision_and_dangling_symlink
+test_new_global_category_sync
 
 printf '  Result: %d passed, %d failed\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]

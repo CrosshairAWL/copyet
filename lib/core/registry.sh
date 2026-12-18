@@ -97,16 +97,82 @@ __copyet_registry_init_modulepath() {
     fi
 
     unset __COPYET_REG_TMP_LIST
+    __COPYET_REG_AUTO_MP=1
     export COPYET_MODULEPATH="$joined"
     return 0
 }
 
+# Ensures a directory is present in COPYET_MODULEPATH (appending if missing).
+__copyet_registry_ensure_in_modulepath() {
+    local dir="$1"
+    local norm="" padded=""
+
+    [ -n "$dir" ] || return 0
+    __copyet_registry_init_modulepath
+
+    norm="$(__copyet_registry_norm_dir "$dir")"
+    padded=":${COPYET_MODULEPATH:-}:"
+    case "$padded" in
+        *":${norm}:"*) return 0 ;;
+    esac
+
+    if [ -n "${COPYET_MODULEPATH:-}" ]; then
+        export COPYET_MODULEPATH="${COPYET_MODULEPATH}:${norm}"
+    else
+        export COPYET_MODULEPATH="$norm"
+    fi
+    return 0
+}
+
 # Splits COPYET_MODULEPATH into global array __COPYET_REG_ROOTS (deduplicated).
+# When COPYET_MODULEPATH was auto-initialized in this shell, also discovers
+# newly created global category subdirs unless explicitly removed via `pyet unuse`.
 __copyet_registry_get_roots() {
     local raw_parts=()
     local part="" norm=""
 
     __copyet_registry_init_modulepath
+
+    if [ "${__COPYET_REG_AUTO_MP:-0}" -eq 1 ]; then
+        local global_dir="${__COPYET_CFG_GLOBAL_MODULES_DIR:-}"
+        local default_cat="${__COPYET_CFG_DEFAULT_GLOBAL_CATEGORY:-core}"
+        local sub="" base="" cat_norm="" padded=":${COPYET_MODULEPATH:-}:"
+        local unused_padded=":${__COPYET_REG_UNUSED_DIRS:-}:"
+        if [ -n "$global_dir" ] && [ -d "$global_dir" ]; then
+            global_dir="$(__copyet_registry_norm_dir "$global_dir")"
+            local cand_cats=()
+            if [ -d "${global_dir}/${default_cat}" ]; then
+                cand_cats+=("${global_dir}/${default_cat}")
+            fi
+            while IFS= read -r sub; do
+                [ -n "$sub" ] || continue
+                base="${sub##*/}"
+                case "$base" in
+                    .*) continue ;;
+                esac
+                [ "$base" = "$default_cat" ] && continue
+                cand_cats+=("$sub")
+            done < <(find "$global_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)
+
+            if [ "${#cand_cats[@]}" -gt 0 ]; then
+                for sub in "${cand_cats[@]}"; do
+                    cat_norm="$(__copyet_registry_norm_dir "$sub")"
+                    case "$padded" in
+                        *":${cat_norm}:"*) continue ;;
+                    esac
+                    case "$unused_padded" in
+                        *":${cat_norm}:"*) continue ;;
+                    esac
+                    if [ -n "${COPYET_MODULEPATH:-}" ]; then
+                        export COPYET_MODULEPATH="${COPYET_MODULEPATH}:${cat_norm}"
+                    else
+                        export COPYET_MODULEPATH="$cat_norm"
+                    fi
+                    padded=":${COPYET_MODULEPATH}:"
+                done
+            fi
+        fi
+    fi
 
     __COPYET_REG_ROOTS=()
     __COPYET_REG_TMP_LIST=()
@@ -846,6 +912,7 @@ __copyet_registry_pick_global_cat_interactive() {
                                 printf '%s\n' "$new_title" > "${new_dir}/header.txt" 2>/dev/null || true
                                 chmod 644 "${new_dir}/header.txt" 2>/dev/null || true
                             fi
+                            __copyet_registry_ensure_in_modulepath "$new_dir"
                             __copyet_ui_ok "Created global category: ${new_dir}"
                         fi
                         __COPYET_PICKED_GLOBAL_CAT="$new_cat"

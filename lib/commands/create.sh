@@ -1949,6 +1949,10 @@ __copyet_cmd_create() {
         return 1
     fi
 
+    if [ "$is_global" -eq 1 ]; then
+        __copyet_registry_ensure_in_modulepath "$mod_root"
+    fi
+
     if [ "$set_default" -eq 1 ]; then
         if [ -n "$ver_part" ]; then
             if ! __copyet_create_set_default_link "${mod_root}/${base_name}" "$ver_part"; then
